@@ -17,11 +17,13 @@
 
 ### P0 — LOT-1 : Extraction du schéma DGI ★ priorité absolue
 - id : `lot1-dgi-schema`
-- statut : à faire
+- statut : fait
 - Description : lire les feuilles `tableaux`, `champs fixes`, `champs variables`,
   `Referentiels` du fichier `.xlsm` DGI et produire un objet Python
-  (`infrastructure/dgi_schema.py`) qui donne, pour un code REF SYSCOHADA donné,
+  (`infrastructure/dgi_schema.py`) qui donne, pour un code REF SYSCOHADA donnée,
   la cellule exacte à écrire — sans aucune coordonnée en dur dans le code.
+  *Note : 175 champs (120 ACTIF + 55 PASSIF) résolus via alias vers BILAN,
+  confirmé par balayage complet des 3008 champs.*
 - Pourquoi en premier : c'est ce qui élimine la fragilité que tes collègues
   comptables ont identifiée (correspondance en dur → cassée au moindre
   changement de structure).

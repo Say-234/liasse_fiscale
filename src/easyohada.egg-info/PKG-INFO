@@ -1,0 +1,10 @@
+Metadata-Version: 2.4
+Name: easyohada
+Version: 0.1.0
+Summary: Automatisation de la liasse fiscale DGI Bénin
+Requires-Python: >=3.11
+Requires-Dist: openpyxl>=3.1.0
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0.0; extra == "dev"
+Requires-Dist: ruff>=0.1.0; extra == "dev"
+Requires-Dist: mypy>=1.0.0; extra == "dev"
