@@ -37,8 +37,9 @@
 ### Fait ✅
 - LOT-1 : `src/easyohada/infrastructure/dgi_schema.py` + `mappings/dgi_sn_2024.json`
 - Tests unitaires LOT-1 : `tests/unit/test_dgi_schema.py`
-- Tests reproduction LOT-4 : `tests/unit/test_bugs_lot4.py` (B1/B3/B4/B7 documentés)
-- Code B1 validé conceptuellement (session précédente, non encore appliqué)
+- Tests reproduction LOT-4 : `tests/unit/test_bugs_lot4.py` (B1/B2/B3/B4/B7 documentés)
+- Correctif Bug B1 : `max_row` dérivé du schéma DGI appliqué et vérifié (`a2e22e1`)
+- Correctif Bug B2 : `mapper_toutes_notes` déplacé dans le bloc `if faire_financier:` et testé
 
 ### À faire (ce plan)
 - Sprint 1 : corriger B1, B3, B4, B7 + tests verts

@@ -1319,7 +1319,7 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
             mapper_tft(ohada, wb, log_fn)
             mapper_note34(ohada, wb, log_fn)
             mapper_note2(wb, log_fn)
-        mapper_toutes_notes(ohada, wb, log_fn)
+            mapper_toutes_notes(ohada, wb, log_fn)
 
         # 6. Vérifications
         verifier_coherence(ohada, wb, log_fn)
@@ -1347,9 +1347,18 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
                 pass
             try:
                 xl.Quit()
+            except Exception as e:
+                log_fn(f"  ⚠️  [B7] Échec xl.Quit() : {e}")
+            try:
+                del xl
             except Exception:
                 pass
-        pythoncom.CoUninitialize()
+        import gc
+        gc.collect()
+        try:
+            pythoncom.CoUninitialize()
+        except Exception:
+            pass
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,23 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-08-10 01:25
+Auteur : Assistant / Salim
+Contexte : Suite du Sprint 1 — Correction du bug B2 et renforcement du nettoyage COM (B7) + Commit Git
+Actions réalisées :
+- Correction du bug B2 : déplacement de `mapper_toutes_notes` à l'intérieur du bloc `if faire_financier:` dans `easyOHADA.py`.
+- Renforcement du nettoyage `finally` dans `run_import()` (libération explicite d'Excel `del xl`, `gc.collect()`, `CoUninitialize` sécurisé).
+- Ajout du test unitaire `test_B2_notes_non_ecrites_si_pas_financier` dans `tests/unit/test_bugs_lot4.py`.
+- Exécution et validation de l'ensemble des 15 tests unitaires via pytest (100% PASS).
+- Mise à jour de `PLAN_PRODUCTION.md`.
+- Commit Git `a2e22e1` sur la branche master.
+Décisions prises :
+- Systématiser les commits Git à la fin de chaque étape validée par les tests.
+Problèmes rencontrés : Aucun.
+Prochaines étapes : Poursuivre le Sprint 1 (B3 / B4 / B7 approfondi si nécessaire) puis entamer le Sprint 2 (Rapport d'import + adaptabilité Perfecto/Sage).
+Références : PLAN_PRODUCTION.md, easyOHADA.py, tests/unit/test_bugs_lot4.py
+---
+
 Date : 2026-08-10 01:05
 Auteur : Assistant / Salim
 Contexte : Élaboration du plan de mise en production (PLAN_PRODUCTION.md) + Implémentation du correctif B1 (bornes max_row DGI)

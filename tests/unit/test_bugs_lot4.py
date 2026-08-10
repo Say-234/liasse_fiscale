@@ -214,3 +214,25 @@ def test_B7_B_excel_quit_failure_repro():
         
         assert mock_xl.Quit.call_count == 1
         # Bug B7 confirmé : Quit a échoué mais le code n'a pas tenté de fermeture forcée.
+
+
+# --- B2 : Condition d'écriture des notes ---
+
+def test_B2_notes_non_ecrites_si_pas_financier():
+    """
+    VÉRIFICATION B2 : Quand faire_financier est False, mapper_toutes_notes ne doit pas être appelé.
+    """
+    with patch("win32com.client.DispatchEx") as mock_dispatch:
+        mock_xl = MagicMock()
+        mock_dispatch.return_value = mock_xl
+        fake_sheet = [[0.0] * 15 for _ in range(60)]
+        mock_ohada = {"BILAN": fake_sheet, "RESULTAT": fake_sheet, "TFT": fake_sheet}
+
+        with patch("easyOHADA.lire_ohada", return_value=mock_ohada), \
+             patch("easyOHADA.mapper_toutes_notes") as mock_notes:
+            # faire_financier=False
+            run_import("f.xlsx", "f.xlsm", "out.xlsm", {}, faire_entreprise=True, faire_financier=False)
+
+            # mapper_toutes_notes ne doit pas être appelé
+            mock_notes.assert_not_called()
+
