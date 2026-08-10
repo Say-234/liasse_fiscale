@@ -25,7 +25,7 @@ easyOHADA — Application desktop pour l'automatisation de la liasse fiscale DGI
 =============================================================================
 """
 
-import sys, os, shutil, json, threading
+import sys, os, shutil, json, re, threading
 import datetime as dt
 from pathlib import Path
 from difflib import get_close_matches
@@ -147,7 +147,65 @@ def parse_date_utilisateur(s: str):
             continue
     return None
 
-def ecrire_cellule(ws_com, row: int, col: int, valeur):
+def charger_schema_dgi(log_fn=print):
+    """
+    Charge le schéma DGI depuis le fichier JSON dgi_sn_2024.json.
+    """
+    try:
+        import sys
+        script_dir = Path(__file__).resolve().parent
+        src_dir = script_dir / "src"
+        if str(src_dir) not in sys.path:
+            sys.path.insert(0, str(src_dir))
+            
+        from easyohada.infrastructure.dgi_schema import SchemaDGI
+        
+        json_path = script_dir / "mappings" / "dgi_sn_2024.json"
+        if not json_path.exists():
+            log_fn(f"  ⚠️  Fichier de schéma introuvable à : {json_path}")
+            return None
+            
+        return SchemaDGI.depuis_json(json_path)
+    except Exception as e:
+        log_fn(f"  ⚠️  Impossible de charger le schéma DGI : {e}")
+        return None
+
+def obtenir_max_row_onglet(schema, nom_onglet: str) -> int | None:
+    """
+    Détermine de manière déterministe la ligne maximale à scanner 
+    pour un onglet donné, en se basant sur le schéma de ses tableaux.
+    """
+    if not schema:
+        return None
+    
+    import re
+    max_row = 0
+    nom_n = nom_onglet.strip().upper()
+    
+    for t in schema.tableaux:
+        if t.onglet and t.onglet.strip().upper() == nom_n:
+            t_row = 0
+            
+            # Étape A : Essai via derniere_cellule
+            if t.derniere_cellule:
+                match = re.search(r'\d+', t.derniere_cellule)
+                if match:
+                    t_row = int(match.group())
+                    
+            # Étape B : Fallback via le maximum des champs du tableau
+            if t_row <= 0:
+                for c in t.champs:
+                    cel = c.cellule_reelle or c.cellule_declare
+                    if cel:
+                        match = re.search(r'\d+', cel)
+                        if match:
+                            t_row = max(t_row, int(match.group()))
+                            
+            max_row = max(max_row, t_row)
+            
+    return max_row if max_row > 0 else None
+
+def ecrire_cellule(ws_com, row: int, col: int, valeur, log_fn=print):
     """
     Écrit une valeur dans une cellule COM Excel de la manière la plus neutre possible.
     - Protège les formules (HasFormula).
@@ -173,11 +231,11 @@ def ecrire_cellule(ws_com, row: int, col: int, valeur):
         cell = ws_com.Cells(row, col)
         if cell.HasFormula:
             return
-        
+
         # On laisse Excel gérer le type dynamiquement (approche "saisie manuelle")
         cell.Value = valeur
-    except Exception:
-        pass
+    except Exception as e:
+        log_fn(f"Erreur d'écriture cellule (Ligne: {row}, Colonne: {col}) : {e}")
 
 def get_sheet(wb_com, nom: str):
     nom_n = nom.strip().upper()
@@ -279,22 +337,82 @@ def chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil=0.72):
 # MOTEUR GENERIQUE DE COPIE (feuilles simples)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def charger_schema_dgi(log_fn=print) -> dict | None:
+    """
+    Charge le schéma DGI depuis mappings/dgi_sn_2024.json (chemin relatif au
+    script). Retourne le dict JSON brut, ou None si le fichier est absent ou
+    invalide — jamais de crash.
+    """
+    try:
+        json_path = Path(__file__).parent / "mappings" / "dgi_sn_2024.json"
+        if not json_path.exists():
+            log_fn(f"⚠️  [B1] Schéma DGI introuvable : {json_path} — repli UsedRange.")
+            return None
+        with open(json_path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as exc:
+        log_fn(f"⚠️  [B1] Impossible de charger le schéma DGI ({exc}) — repli UsedRange.")
+        return None
+
+
+def obtenir_max_row_onglet(schema: dict | None, nom_onglet: str) -> int | None:
+    """
+    Parcourt schema['tableaux'] filtrés par onglet == nom_onglet et calcule
+    la dernière ligne effective :
+      - utilise derniere_cellule si renseignée,
+      - sinon prend le max des numéros de ligne parmi cellule_reelle et
+        cellule_declare de tous les champs du tableau.
+    Retourne le maximum absolu, ou None si l'onglet n'a aucun tableau associé.
+    """
+    if schema is None:
+        return None
+
+    def _row_num(cellule: str | None) -> int:
+        if not cellule:
+            return 0
+        m = re.match(r"[A-Za-z]+(\d+)", str(cellule))
+        return int(m.group(1)) if m else 0
+
+    max_row = 0
+    found = False
+    for t in schema.get("tableaux", []):
+        if t.get("onglet") != nom_onglet:
+            continue
+        found = True
+        if t.get("derniere_cellule"):
+            max_row = max(max_row, _row_num(t["derniere_cellule"]))
+        for c in t.get("champs", []):
+            max_row = max(
+                max_row,
+                _row_num(c.get("cellule_reelle")),
+                _row_num(c.get("cellule_declare")),
+            )
+    return max_row if found else None
+
+
 def copier_feuille_generique(rows_ohada, ws_dgi_com,
                               o_col_ref, o_col_lbl, o_col_signe, o_col_N, o_col_N1, o_row_debut,
                               d_col_ref, d_col_lbl, d_col_signe, d_col_N, d_col_N1, d_row_debut,
-                              log_fn, nom_feuille, seuil=0.72):
+                              log_fn, nom_feuille, seuil=0.72, max_row=None):
     """
     Moteur générique : lit les lignes DGI, cherche dans OHADA, écrit les valeurs.
     Gère le signe via colonne dédiée DGI (d_col_signe) ET préfixe libellé DGI.
+
+    max_row : si fourni et > 0, borne la boucle à cette ligne (dérivé du schéma
+              LOT-1 pour éviter le bug B1 du UsedRange pollué). Sinon repli sur
+              ws_dgi_com.UsedRange.Rows.Count (comportement d'origine préservé).
     """
     idx_ref, idx_lbl = construire_index(
         rows_ohada, o_col_ref, o_col_lbl, o_col_signe, o_col_N, o_col_N1, o_row_debut
     )
 
     nb_ok = nb_miss = 0
-    last_row = ws_dgi_com.UsedRange.Rows.Count
+    if max_row and max_row > 0:
+        effective_last_row = max_row
+    else:
+        effective_last_row = ws_dgi_com.UsedRange.Rows.Count
 
-    for d_r in range(d_row_debut + 1, last_row + 1):
+    for d_r in range(d_row_debut + 1, effective_last_row + 1):
         ref_dgi = normaliser(ws_dgi_com.Cells(d_r, d_col_ref + 1).Value) if d_col_ref is not None else ''
         lbl_dgi_raw = ws_dgi_com.Cells(d_r, d_col_lbl + 1).Value
         lbl_dgi = normaliser(lbl_dgi_raw)
@@ -315,10 +433,10 @@ def copier_feuille_generique(rows_ohada, ws_dgi_com,
         if entry:
             if d_col_N is not None:
                 v_N = appliquer_signe(entry['N'], entry['signe'], signe_dgi_col, signe_dgi_lbl)
-                ecrire_cellule(ws_dgi_com, d_r, d_col_N + 1, v_N)
+                ecrire_cellule(ws_dgi_com, d_r, d_col_N + 1, v_N, log_fn=log_fn)
             if d_col_N1 is not None:
                 v_N1 = appliquer_signe(entry['N1'], entry['signe'], signe_dgi_col, signe_dgi_lbl)
-                ecrire_cellule(ws_dgi_com, d_r, d_col_N1 + 1, v_N1)
+                ecrire_cellule(ws_dgi_com, d_r, d_col_N1 + 1, v_N1, log_fn=log_fn)
             nb_ok += 1
         else:
             nb_miss += 1
@@ -380,8 +498,8 @@ def mapper_resultat(ohada: dict, wb_dgi_com, log_fn):
             v_N  = appliquer_signe(entry['N'],  signe_ohada, signe_final, '')
             v_N1 = appliquer_signe(entry['N1'], signe_ohada, signe_final, '')
 
-            ecrire_cellule(ws_d, d_r, 9, v_N)
-            ecrire_cellule(ws_d, d_r, 10, v_N1)
+            ecrire_cellule(ws_d, d_r, 9, v_N, log_fn=log_fn)
+            ecrire_cellule(ws_d, d_r, 10, v_N1, log_fn=log_fn)
             nb_ok += 1
         else:
             nb_miss += 1
@@ -441,8 +559,8 @@ def mapper_tft(ohada: dict, wb_dgi_com, log_fn):
         if entry:
             v_N  = appliquer_signe(entry['N'],  '', signe_final, '')
             v_N1 = appliquer_signe(entry['N1'], '', signe_final, '')
-            ecrire_cellule(ws_d, d_r, 9, v_N)
-            ecrire_cellule(ws_d, d_r, 10, v_N1)
+            ecrire_cellule(ws_d, d_r, 9, v_N, log_fn=log_fn)
+            ecrire_cellule(ws_d, d_r, 10, v_N1, log_fn=log_fn)
             nb_ok += 1
         else:
             nb_miss += 1
@@ -452,16 +570,16 @@ def mapper_tft(ohada: dict, wb_dgi_com, log_fn):
     # DGI TFT   : ZA est en L10, col I=9 (N), col J=10 (N-1)
     za_entry = idx_ref.get('za') or idx_lbl.get('trésorerie nette au 1er janvier')
     if za_entry:
-        ecrire_cellule(ws_d, 10, 9,  za_entry['N'])
-        ecrire_cellule(ws_d, 10, 10, za_entry['N1'])
+        ecrire_cellule(ws_d, 10, 9,  za_entry['N'], log_fn=log_fn)
+        ecrire_cellule(ws_d, 10, 10, za_entry['N1'], log_fn=log_fn)
     else:
         # Fallback : lecture directe ligne 11 OHADA (index 10)
         if len(rows_o) > 10:
             za_row = rows_o[10]
             za_n  = za_row[7] if len(za_row) > 7 else None
             za_n1 = za_row[8] if len(za_row) > 8 else None
-            ecrire_cellule(ws_d, 10, 9,  za_n)
-            ecrire_cellule(ws_d, 10, 10, za_n1)
+            ecrire_cellule(ws_d, 10, 9,  za_n, log_fn=log_fn)
+            ecrire_cellule(ws_d, 10, 10, za_n1, log_fn=log_fn)
 
     log_fn(f"    ✅ TFT : {nb_ok} lignes, {nb_miss} non trouvées")
 
@@ -560,8 +678,8 @@ def mapper_note34(ohada: dict, wb_dgi_com, log_fn):
             vd_N1 = float(v_N1) if v_N1 is not None else None
 
         # DGI : col F = 6 (1-based), col G = 7 (1-based)
-        ecrire_cellule(ws_d, d_row_1, 6, vd_N)
-        ecrire_cellule(ws_d, d_row_1, 7, vd_N1)
+        ecrire_cellule(ws_d, d_row_1, 6, vd_N, log_fn=log_fn)
+        ecrire_cellule(ws_d, d_row_1, 7, vd_N1, log_fn=log_fn)
         nb_ok += 1
 
     log_fn(f"    ✅ NOTE 34 : {nb_ok} lignes copiées, {nb_skip} vides ignorées")
@@ -602,10 +720,10 @@ def mapper_bilan(ohada: dict, wb_dgi_com, log_fn):
             if o_r is not None:
                 brut  = val(rows_o, o_r, 3)
                 amort = val(rows_o, o_r, 4)
-                ecrire_cellule(ws_d, d_r, 6, brut)
-                ecrire_cellule(ws_d, d_r, 7, amort)
-            ecrire_cellule(ws_d, d_r, 8, entry_a['N'])
-            ecrire_cellule(ws_d, d_r, 9, entry_a['N1'])
+                ecrire_cellule(ws_d, d_r, 6, brut, log_fn=log_fn)
+                ecrire_cellule(ws_d, d_r, 7, amort, log_fn=log_fn)
+            ecrire_cellule(ws_d, d_r, 8, entry_a['N'], log_fn=log_fn)
+            ecrire_cellule(ws_d, d_r, 9, entry_a['N1'], log_fn=log_fn)
             nb_ok += 1
 
         # --- PASSIF ---
@@ -613,8 +731,8 @@ def mapper_bilan(ohada: dict, wb_dgi_com, log_fn):
         lbl_p = normaliser(ws_d.Cells(d_r, 11).Value)
         entry_p, _ = chercher_entry(ref_p, lbl_p, idx_ref_p, idx_lbl_p)
         if entry_p:
-            ecrire_cellule(ws_d, d_r, 13, entry_p['N'])
-            ecrire_cellule(ws_d, d_r, 14, entry_p['N1'])
+            ecrire_cellule(ws_d, d_r, 13, entry_p['N'], log_fn=log_fn)
+            ecrire_cellule(ws_d, d_r, 14, entry_p['N1'], log_fn=log_fn)
             nb_ok += 1
 
     log_fn(f"    ✅ BILAN : {nb_ok} entrées copiées")
@@ -691,7 +809,7 @@ def mapper_note2(wb_dgi_com, log_fn):
         15: "Pas d'informations complémentaires relatives aux autres états financiers.",
     }
     for ligne, texte in textes.items():
-        ecrire_cellule(ws, ligne, 1, texte)
+        ecrire_cellule(ws, ligne, 1, texte, log_fn=log_fn)
     log_fn("  → NOTE 2 : texte fixe SYSCOHADA écrit")
 
 
@@ -709,7 +827,11 @@ def mapper_toutes_notes(ohada: dict, wb_dgi_com, log_fn):
        d_col_lbl, d_col_N, d_col_N1, d_row_debut)
     Les colonnes REF et SIGNE sont fixées à None (pas de REF dans les notes,
     signe déduit du préfixe libellé DGI).
+
+    B1 FIX : charge le schéma DGI une fois et dérive max_row par onglet.
     """
+    schema = charger_schema_dgi(log_fn)
+
     for cfg in NOTES_CONFIG:
         (nom_o, nom_d,
          o_col_lbl, o_col_N, o_col_N1, o_row_debut,
@@ -725,6 +847,8 @@ def mapper_toutes_notes(ohada: dict, wb_dgi_com, log_fn):
             log_fn(f"  ⚠️  {nom_d} : absent dans DGI")
             continue
 
+        max_row = obtenir_max_row_onglet(schema, nom_d)
+
         log_fn(f"  → {nom_o}" + (f" → {nom_d}" if nom_o != nom_d else ""))
         copier_feuille_generique(
             rows_o, ws_d,
@@ -734,7 +858,7 @@ def mapper_toutes_notes(ohada: dict, wb_dgi_com, log_fn):
             # destination : idem, signe lu depuis préfixe libellé DGI
             d_col_ref=None, d_col_lbl=d_col_lbl, d_col_signe=None,
             d_col_N=d_col_N, d_col_N1=d_col_N1, d_row_debut=d_row_debut,
-            log_fn=log_fn, nom_feuille=nom_d
+            log_fn=log_fn, nom_feuille=nom_d, max_row=max_row,
         )
 
 
@@ -811,78 +935,78 @@ def remplir_infos_entreprise(wb_dgi_com, infos: dict, log_fn):
     # ── Export XML ────────────────────────────────────────────────────────────
     ws_xml = get_sheet(wb_dgi_com, "Export XML")
     if ws_xml:
-        ecrire_cellule(ws_xml, 11, 7, ifu_txt)
-        if annee_val: ecrire_cellule(ws_xml, 12, 7, str(annee_val))
+        ecrire_cellule(ws_xml, 11, 7, ifu_txt, log_fn=log_fn)
+        if annee_val: ecrire_cellule(ws_xml, 12, 7, str(annee_val), log_fn=log_fn)
 
     # ── GARDE ────────────────────────────────────────────────────────────────
     ws_g = get_sheet(wb_dgi_com, "GARDE")
     if ws_g:
-        ecrire_cellule(ws_g,  9, 4, t('centre_depot'))
-        ecrire_cellule(ws_g, 17, 5, date_ex_clos)
-        ecrire_cellule(ws_g, 22, 4, t('denomination'))
-        ecrire_cellule(ws_g, 26, 3, t('sigle'))
-        ecrire_cellule(ws_g, 28, 3, t('adresse'))
-        ecrire_cellule(ws_g, 30, 4, ifu_txt)
+        ecrire_cellule(ws_g,  9, 4, t('centre_depot'), log_fn=log_fn)
+        ecrire_cellule(ws_g, 17, 5, date_ex_clos, log_fn=log_fn)
+        ecrire_cellule(ws_g, 22, 4, t('denomination'), log_fn=log_fn)
+        ecrire_cellule(ws_g, 26, 3, t('sigle'), log_fn=log_fn)
+        ecrire_cellule(ws_g, 28, 3, t('adresse'), log_fn=log_fn)
+        ecrire_cellule(ws_g, 30, 4, ifu_txt, log_fn=log_fn)
 
     # ── FICHE R1 ─────────────────────────────────────────────────────────────
     ws_r1 = get_sheet(wb_dgi_com, "FICHE R1")
     if ws_r1:
         # En-tête
-        ecrire_cellule(ws_r1,  5, 21, int(n('duree_mois', 12)))
+        ecrire_cellule(ws_r1,  5, 21, int(n('duree_mois', 12)), log_fn=log_fn)
         # ZA - Exercice
-        ecrire_cellule(ws_r1,  8, 14, date_ex_du)
-        ecrire_cellule(ws_r1,  8, 19, date_ex_au)
+        ecrire_cellule(ws_r1,  8, 14, date_ex_du, log_fn=log_fn)
+        ecrire_cellule(ws_r1,  8, 19, date_ex_au, log_fn=log_fn)
         # ZB - Arrêté
-        ecrire_cellule(ws_r1, 10,  8, date_arrete)
+        ecrire_cellule(ws_r1, 10,  8, date_arrete, log_fn=log_fn)
         # ZC - Précédent
-        ecrire_cellule(ws_r1, 12,  8, t('exercice_prec_clos'))
-        ecrire_cellule(ws_r1, 12, 21, int(n('duree_prec', 12)))
+        ecrire_cellule(ws_r1, 12,  8, t('exercice_prec_clos'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 12, 21, int(n('duree_prec', 12)), log_fn=log_fn)
         # ZE - Juridique
-        ecrire_cellule(ws_r1, 14,  3, t('greffe'))
-        ecrire_cellule(ws_r1, 14,  4, t('num_rc'))
-        ecrire_cellule(ws_r1, 14, 11, t('num_repertoire'))
+        ecrire_cellule(ws_r1, 14,  3, t('greffe'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 14,  4, t('num_rc'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 14, 11, t('num_repertoire'), log_fn=log_fn)
         # ZF - IFU (Important)
-        ecrire_cellule(ws_r1, 14, 19, ifu_txt)
+        ecrire_cellule(ws_r1, 14, 19, ifu_txt, log_fn=log_fn)
         # ZG/ZH/ZI
-        ecrire_cellule(ws_r1, 17,  3, t('num_caisse'))
-        ecrire_cellule(ws_r1, 17,  6, t('num_importateur'))
-        ecrire_cellule(ws_r1, 17, 17, t('code_activite'))
+        ecrire_cellule(ws_r1, 17,  3, t('num_caisse'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 17,  6, t('num_importateur'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 17, 17, t('code_activite'), log_fn=log_fn)
         # ZJ
-        ecrire_cellule(ws_r1, 20,  3, t('denomination'))
-        ecrire_cellule(ws_r1, 20, 17, t('sigle'))
+        ecrire_cellule(ws_r1, 20,  3, t('denomination'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 20, 17, t('sigle'), log_fn=log_fn)
         # ZK
-        ecrire_cellule(ws_r1, 23,  3, t('telephone'))
-        ecrire_cellule(ws_r1, 23,  5, t('email'))
-        ecrire_cellule(ws_r1, 23, 11, t('code_postal'))
-        ecrire_cellule(ws_r1, 23, 14, t('bp'))
-        ecrire_cellule(ws_r1, 23, 17, t('ville'))
+        ecrire_cellule(ws_r1, 23,  3, t('telephone'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 23,  5, t('email'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 23, 11, t('code_postal'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 23, 14, t('bp'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 23, 17, t('ville'), log_fn=log_fn)
         # ZL/ZM/ZN
-        ecrire_cellule(ws_r1, 26,  3, t('adresse'))
-        ecrire_cellule(ws_r1, 29,  3, t('activite_desc'))
-        ecrire_cellule(ws_r1, 29, 16, n('ca_capacite_prod')) # Nombre
+        ecrire_cellule(ws_r1, 26,  3, t('adresse'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 29,  3, t('activite_desc'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 29, 16, n('ca_capacite_prod'), log_fn=log_fn) # Nombre
         # ZO - Contact
-        ecrire_cellule(ws_r1, 32,  3, t('contact_nom'))
-        ecrire_cellule(ws_r1, 32,  5, t('contact_adr'))
-        ecrire_cellule(ws_r1, 32,  9, t('contact_tel'))
-        ecrire_cellule(ws_r1, 32, 11, t('contact_email'))
-        ecrire_cellule(ws_r1, 32, 19, t('contact_qualite'))
+        ecrire_cellule(ws_r1, 32,  3, t('contact_nom'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 32,  5, t('contact_adr'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 32,  9, t('contact_tel'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 32, 11, t('contact_email'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 32, 19, t('contact_qualite'), log_fn=log_fn)
         # ZP - Comptable
-        ecrire_cellule(ws_r1, 35,  3, t('comptable_nom'))
-        ecrire_cellule(ws_r1, 35,  5, t('comptable_adr'))
-        ecrire_cellule(ws_r1, 35, 11, t('comptable_tel'))
-        ecrire_cellule(ws_r1, 35, 15, t('comptable_email'))
+        ecrire_cellule(ws_r1, 35,  3, t('comptable_nom'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 35,  5, t('comptable_adr'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 35, 11, t('comptable_tel'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 35, 15, t('comptable_email'), log_fn=log_fn)
         # ZS/ZT/ZU/ZV
-        ecrire_cellule(ws_r1, 47, 17, t('approbation_ag'))
-        ecrire_cellule(ws_r1, 50,  3, t('signataire'))
-        ecrire_cellule(ws_r1, 53,  3, t('qualite_sign'))
-        ecrire_cellule(ws_r1, 56,  3, date_sig)
+        ecrire_cellule(ws_r1, 47, 17, t('approbation_ag'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 50,  3, t('signataire'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 53,  3, t('qualite_sign'), log_fn=log_fn)
+        ecrire_cellule(ws_r1, 56,  3, date_sig, log_fn=log_fn)
         # ZW - Banques
         for i in range(1, 4):
             b_nom = infos.get(f'banque{i}_nom', '').strip()
             b_cpt = infos.get(f'banque{i}_cpt', '').strip()
             if b_nom or b_cpt:
-                ecrire_cellule(ws_r1, 51 + i, 10, t(f'banque{i}_nom'))
-                ecrire_cellule(ws_r1, 51 + i, 17, t(f'banque{i}_cpt'))
+                ecrire_cellule(ws_r1, 51 + i, 10, t(f'banque{i}_nom'), log_fn=log_fn)
+                ecrire_cellule(ws_r1, 51 + i, 17, t(f'banque{i}_cpt'), log_fn=log_fn)
 
     # ── FICHE R2 ─────────────────────────────────────────────────────────────
     ws_r2 = get_sheet(wb_dgi_com, "FICHE R2")
@@ -907,34 +1031,34 @@ def remplir_infos_entreprise(wb_dgi_com, infos: dict, log_fn):
                 return "'" + s
             return s
 
-        ecrire_cellule(ws_r2,  9, 17, fmt_strict_code2(fj_code))
+        ecrire_cellule(ws_r2,  9, 17, fmt_strict_code2(fj_code), log_fn=log_fn)
         # Régime Fiscal : Pas de 0 initial (ex: "1", "2")
-        ecrire_cellule(ws_r2, 11, 17, rf_code)
-        ecrire_cellule(ws_r2, 11, 23, t('type_controle'))
-        ecrire_cellule(ws_r2, 13, 17, fmt_strict_code2(pays_code))
+        ecrire_cellule(ws_r2, 11, 17, rf_code, log_fn=log_fn)
+        ecrire_cellule(ws_r2, 11, 23, t('type_controle'), log_fn=log_fn)
+        ecrire_cellule(ws_r2, 13, 17, fmt_strict_code2(pays_code), log_fn=log_fn)
         
-        ecrire_cellule(ws_r2, 15, 17, int(n('nb_etablissements', 0)))
-        ecrire_cellule(ws_r2, 17, 17, int(n('nb_etab_compta', 0)))
-        ecrire_cellule(ws_r2, 20, 17, int(n('premiere_annee', 0)))
+        ecrire_cellule(ws_r2, 15, 17, int(n('nb_etablissements', 0)), log_fn=log_fn)
+        ecrire_cellule(ws_r2, 17, 17, int(n('nb_etab_compta', 0)), log_fn=log_fn)
+        ecrire_cellule(ws_r2, 20, 17, int(n('premiere_annee', 0)), log_fn=log_fn)
         
-        ecrire_cellule(ws_r2, 28,  1, t('activite_desc_r2') or t('activite_desc'))
-        ecrire_cellule(ws_r2, 28, 16, str(act_code) if act_code else None)
-        ecrire_cellule(ws_r2, 28, 25, n('ca_activite'))
+        ecrire_cellule(ws_r2, 28,  1, t('activite_desc_r2') or t('activite_desc'), log_fn=log_fn)
+        ecrire_cellule(ws_r2, 28, 16, str(act_code) if act_code else None, log_fn=log_fn)
+        ecrire_cellule(ws_r2, 28, 25, n('ca_activite'), log_fn=log_fn)
 
     # ── FICHE R3 ─────────────────────────────────────────────────────────────
     ws_r3 = get_sheet(wb_dgi_com, "FICHE R3")
     if ws_r3:
         # Dirigeant
-        ecrire_cellule(ws_r3, 11, 1, t('dir_nom'))
-        ecrire_cellule(ws_r3, 11, 3, t('dir_nat'))
-        ecrire_cellule(ws_r3, 11, 5, t('dir_qual'))
-        ecrire_cellule(ws_r3, 11, 6, str(infos.get('dir_ifu', '')).strip() if infos.get('dir_ifu') else None)
-        ecrire_cellule(ws_r3, 11, 8, t('dir_adr'))
+        ecrire_cellule(ws_r3, 11, 1, t('dir_nom'), log_fn=log_fn)
+        ecrire_cellule(ws_r3, 11, 3, t('dir_nat'), log_fn=log_fn)
+        ecrire_cellule(ws_r3, 11, 5, t('dir_qual'), log_fn=log_fn)
+        ecrire_cellule(ws_r3, 11, 6, str(infos.get('dir_ifu', '')).strip() if infos.get('dir_ifu') else None, log_fn=log_fn)
+        ecrire_cellule(ws_r3, 11, 8, t('dir_adr'), log_fn=log_fn)
         # Conseil d'Administration
-        ecrire_cellule(ws_r3, 17, 1, t('ca1_nom'))
-        ecrire_cellule(ws_r3, 17, 5, t('ca1_qual'))
-        ecrire_cellule(ws_r3, 17, 6, t('ca1_str'))
-        ecrire_cellule(ws_r3, 17, 7, t('ca1_adr'))
+        ecrire_cellule(ws_r3, 17, 1, t('ca1_nom'), log_fn=log_fn)
+        ecrire_cellule(ws_r3, 17, 5, t('ca1_qual'), log_fn=log_fn)
+        ecrire_cellule(ws_r3, 17, 6, t('ca1_str'), log_fn=log_fn)
+        ecrire_cellule(ws_r3, 17, 7, t('ca1_adr'), log_fn=log_fn)
 
     log_fn("    ✅ Infos entreprise remplies")
 

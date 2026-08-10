@@ -1,6 +1,23 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-08-10 01:05
+Auteur : Assistant / Salim
+Contexte : Élaboration du plan de mise en production (PLAN_PRODUCTION.md) + Implémentation du correctif B1 (bornes max_row DGI)
+Actions réalisées :
+- Création du plan de production officiel dans `PLAN_PRODUCTION.md` (cadre 2 semaines, 4 sprints).
+- Implémentation de `charger_schema_dgi()` et `obtenir_max_row_onglet()` dans `easyOHADA.py`.
+- Ajout du paramètre `max_row=None` à `copier_feuille_generique()` avec repli securisé sur `UsedRange`.
+- Mise à jour de `mapper_toutes_notes()` pour transmettre `max_row` dérivé du schéma.
+- Mise à jour et ajouts de tests dans `tests/unit/test_bugs_lot4.py` (validation `max_row` et fallback).
+Décisions prises :
+- Adoption d'un plan de production en 4 sprints sur 2 semaines.
+- `PLAN_PRODUCTION.md` placé à la racine du projet comme document de référence inter-sessions.
+Problèmes rencontrés : Aucun.
+Prochaines étapes : Valider les tests Sprint 1, puis traiter B3 (exceptions silencieuses) et B4 (distinction 0.0 vs None).
+Références : PLAN_PRODUCTION.md, easyOHADA.py, tests/unit/test_bugs_lot4.py
+---
+
 Date : 2026-08-02 10:30
 Auteur : Assistant
 Contexte : Résolution des alias dans le schéma DGI (LOT-1)

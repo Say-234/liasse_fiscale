@@ -18,46 +18,161 @@ def test_B4_zero_protection():
 
 # --- B1 : Bornes de lecture (UsedRange) ---
 
-def test_B1_used_range_bounds_repro():
+def test_B1_schema_max_row_borne_boucle():
     """
-    REPRODUCTION : Vérifie que le code parcourt inutilement 5000 lignes si UsedRange est pollué.
+    CORRECTIF B1 : Quand un max_row (ex: 30) est fourni, copier_feuille_generique
+    ne parcourt les lignes que jusqu'à max_row, ignorant UsedRange.
     """
     mock_ws = MagicMock()
-    # Simulation d'un UsedRange Excel "sale" à 5000 lignes
-    mock_ws.UsedRange.Rows.Count = 5000
+    mock_ws.UsedRange.Rows.Count = 5000  # pollué
     mock_ws.Cells.return_value.Value = None
-    
+
     log_calls = []
     def mock_log(msg): log_calls.append(msg)
-    
-    # On simule un appel avec une feuille OHADA vide
+
+    MAX_ROW = 30
+    D_ROW_DEBUT = 10
+
+    copier_feuille_generique(
+        rows_ohada=[], ws_dgi_com=mock_ws,
+        o_col_ref=0, o_col_lbl=1, o_col_signe=None, o_col_N=2, o_col_N1=None, o_row_debut=0,
+        d_col_ref=0, d_col_lbl=1, d_col_signe=None, d_col_N=2, d_col_N1=None, d_row_debut=D_ROW_DEBUT,
+        log_fn=mock_log, nom_feuille="TEST",
+        max_row=MAX_ROW
+    )
+
+    # 20 lignes (11 à 30) * 2 calls (ref_dgi + lbl_dgi) = 40 appels
+    lignes = MAX_ROW - D_ROW_DEBUT
+    assert mock_ws.Cells.call_count == lignes * 2
+    for call_args in mock_ws.Cells.call_args_list:
+        row_arg = call_args[0][0]
+        assert row_arg <= MAX_ROW, f"Ligne {row_arg} dépasse max_row={MAX_ROW}"
+
+
+def test_B1_fallback_used_range_si_schema_none():
+    """
+    REPLI B1 : Si max_row n'est pas fourni (None), repli sur UsedRange.Rows.Count.
+    """
+    mock_ws = MagicMock()
+    mock_ws.UsedRange.Rows.Count = 50
+    mock_ws.Cells.return_value.Value = None
+
+    log_calls = []
+    def mock_log(msg): log_calls.append(msg)
+
+    copier_feuille_generique(
+        rows_ohada=[], ws_dgi_com=mock_ws,
+        o_col_ref=0, o_col_lbl=1, o_col_signe=None, o_col_N=2, o_col_N1=None, o_row_debut=0,
+        d_col_ref=0, d_col_lbl=1, d_col_signe=None, d_col_N=2, d_col_N1=None, d_row_debut=0,
+        log_fn=mock_log, nom_feuille="TEST"
+    )
+
+    assert mock_ws.Cells.call_count == 50 * 2
+
+
+def test_B1_used_range_bounds_repro():
+    """
+    REPRODUCTION B1 : Si max_row est omis, UsedRange pollué à 5000 génère > 9000 appels.
+    """
+    mock_ws = MagicMock()
+    mock_ws.UsedRange.Rows.Count = 5000
+    mock_ws.Cells.return_value.Value = None
+
+    log_calls = []
+    def mock_log(msg): log_calls.append(msg)
+
     copier_feuille_generique(
         rows_ohada=[], ws_dgi_com=mock_ws,
         o_col_ref=0, o_col_lbl=1, o_col_signe=None, o_col_N=2, o_col_N1=None, o_row_debut=0,
         d_col_ref=0, d_col_lbl=1, d_col_signe=None, d_col_N=2, d_col_N1=None, d_row_debut=10,
         log_fn=mock_log, nom_feuille="TEST"
     )
-    
-    # ASSERTION REPRODUCTION : 
-    # Cells est appelé pour scanner inutilement les 4990 lignes restantes du UsedRange.
-    # d_row_debut=10, donc on commence à 11 jusqu'à 5000 inclus = 4990 itérations.
-    # Chaque itération appelle Cells 2 fois (ref_dgi et lbl_dgi).
+
     assert mock_ws.Cells.call_count >= 9980
+
+
+def test_B1_obtenir_max_row_onglet():
+    """
+    Vérifie la fonction obtenir_max_row_onglet sur un schéma mocké.
+    """
+    from easyOHADA import obtenir_max_row_onglet
+
+    assert obtenir_max_row_onglet(None, "NOTE 1") is None
+    assert obtenir_max_row_onglet({}, "NOTE 1") is None
+
+    mock_schema = {
+        "tableaux": [
+            {
+                "onglet": "NOTE 1",
+                "derniere_cellule": "C45",
+                "champs": [{"cellule_reelle": "A10"}]
+            },
+            {
+                "onglet": "NOTE 2",
+                "derniere_cellule": None,
+                "champs": [
+                    {"cellule_reelle": "B15", "cellule_declare": "B12"},
+                    {"cellule_reelle": "B22", "cellule_declare": "B20"}
+                ]
+            }
+        ]
+    }
+    assert obtenir_max_row_onglet(mock_schema, "NOTE 1") == 45
+    assert obtenir_max_row_onglet(mock_schema, "NOTE 2") == 22
+    assert obtenir_max_row_onglet(mock_schema, "NOTE INEXISTANTE") is None
+
 
 # --- B3 : Exceptions silencieuses ---
 
 def test_B3_silent_exception_repro():
     """
-    REPRODUCTION : Vérifie que ecrire_cellule avale les exceptions sans aucun signal.
+    VÉRIFICATION : Vérifie que ecrire_cellule capture les exceptions et les loggue via log_fn.
     """
     mock_ws = MagicMock()
     mock_ws.Cells.side_effect = Exception("COM Error: Access Denied")
     
-    with patch("builtins.print") as mock_print:
-        # Actuel : ne lève rien malgré l'erreur COM
-        ecrire_cellule(mock_ws, 1, 1, 12500)
-        # Actuel : ne loggue rien (bug B3 confirmé)
-        mock_print.assert_not_called()
+    log_calls = []
+    def mock_log(msg):
+        log_calls.append(msg)
+        
+    ecrire_cellule(mock_ws, 1, 1, 12500, log_fn=mock_log)
+    
+    assert len(log_calls) == 1
+    assert "Erreur d'écriture cellule (Ligne: 1, Colonne: 1) : COM Error: Access Denied" in log_calls[0]
+
+def test_B3_propagation_via_copier_feuille():
+    """
+    VÉRIFICATION : Vérifie que log_fn est bien propagée à ecrire_cellule 
+    dans copier_feuille_generique et que l'exception d'écriture est logguée.
+    """
+    mock_ws = MagicMock()
+    mock_ws.UsedRange.Rows.Count = 1
+    
+    def cells_mock(row, col):
+        if col == 3:  # Colonne d'écriture (d_col_N + 1)
+            raise Exception("COM Write Error")
+        cell = MagicMock()
+        if col == 1:  # d_col_ref + 1
+            cell.Value = "REF1"
+        elif col == 2:  # d_col_lbl + 1
+            cell.Value = "LBL1"
+        return cell
+        
+    mock_ws.Cells.side_effect = cells_mock
+    
+    log_calls = []
+    def mock_log(msg):
+        log_calls.append(msg)
+        
+    copier_feuille_generique(
+        rows_ohada=[["REF1", "LBL1", None, 1500, None]],
+        ws_dgi_com=mock_ws,
+        o_col_ref=0, o_col_lbl=1, o_col_signe=None, o_col_N=3, o_col_N1=None, o_row_debut=0,
+        d_col_ref=0, d_col_lbl=1, d_col_signe=None, d_col_N=2, d_col_N1=None, d_row_debut=0,
+        log_fn=mock_log, nom_feuille="TEST"
+    )
+    
+    assert any("Erreur d'écriture cellule (Ligne: 1, Colonne: 3) : COM Write Error" in c for c in log_calls)
 
 # --- B7 : Processus Excel Fantômes ---
 
