@@ -230,8 +230,8 @@ def test_B2_notes_non_ecrites_si_pas_financier():
 
         with patch("easyOHADA.lire_ohada", return_value=mock_ohada), \
              patch("easyOHADA.mapper_toutes_notes") as mock_notes:
-            # faire_financier=False
-            run_import("f.xlsx", "f.xlsm", "out.xlsm", {}, faire_entreprise=True, faire_financier=False)
+            # faire_backup=False, faire_entreprise=True, faire_financier=False
+            run_import("f.xlsx", "f.xlsm", "out.xlsm", {}, False, True, False)
 
             # mapper_toutes_notes ne doit pas être appelé
             mock_notes.assert_not_called()
