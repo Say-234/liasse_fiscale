@@ -275,18 +275,100 @@ def num(rows, row_i, col_i, default=None):
     except (TypeError, ValueError):
         return default
 
-# ─────────────────────────────────────────────────────────────────────────────
-# INDEX OHADA par REF et par libellé (pour matching)
-# ─────────────────────────────────────────────────────────────────────────────
+def detecter_en_tete_ohada(rows_ohada: list, max_scan_rows: int = 20) -> dict:
+    """
+    Analyse les premières lignes d'une feuille OHADA pour détecter automatiquement :
+    - row_debut : l'index de la ligne à partir de laquelle lire les données (0-based)
+    - col_ref   : l'index de la colonne Référence/Code (ou None)
+    - col_lbl   : l'index de la colonne Libellé/Intitulé
+    - col_N     : l'index de la colonne Exercice N
+    - col_N1    : l'index de la colonne Exercice N-1 (ou None)
 
-def construire_index(rows_ohada, col_ref, col_lbl, col_signe, col_N, col_N1, row_debut):
+    Compatible avec les exports Perfecto, Sage, Excel sur mesure.
+    """
+    res = {
+        'row_debut': 0,
+        'col_ref': None,
+        'col_lbl': 0,
+        'col_N': 1,
+        'col_N1': None
+    }
+    if not rows_ohada:
+        return res
+
+    import unicodedata
+    def _strip_accents(txt: str) -> str:
+        return "".join(c for c in unicodedata.normalize('NFD', txt) if unicodedata.category(c) != 'Mn')
+
+    for i in range(min(max_scan_rows, len(rows_ohada))):
+        row_cells = rows_ohada[i]
+        if not row_cells or not isinstance(row_cells, (list, tuple)):
+            continue
+        row_str_list = [_strip_accents(normaliser(cell)) for cell in row_cells]
+        row_str = " ".join(row_str_list)
+
+        # Mots-clés caractéristiques d'une ligne d'en-tête
+        if any(kw in row_str for kw in ("libelle", "intitule", "designation", "ref", "code", "net", "brut", "exercice", "solde", "montant")):
+            col_ref = None
+            col_lbl = None
+            col_N   = None
+            col_N1  = None
+
+            for idx, c in enumerate(row_str_list):
+                if not c:
+                    continue
+                # REF / CODE / POSTE
+                if col_ref is None and any(k == c or c.startswith(k) for k in ("ref", "code", "poste")):
+                    col_ref = idx
+                # LIBELLÉ / INTITULÉ / COMPTE / DÉSIGNATION
+                elif col_lbl is None and any(k in c for k in ("libelle", "intitule", "designation", "compte")):
+                    col_lbl = idx
+                # COLONNE N-1 (détecter N-1 avant N car "n-1" contient "n")
+                elif col_N1 is None and any(k in c for k in ("n-1", "n - 1", "precedent", "ex n-1")):
+                    col_N1 = idx
+                # COLONNE N / NET / SOLDE / MONTANT
+                elif col_N is None and (any(k in c for k in ("net", "exercice n", "montant n", "solde n", "montant")) or c == "n"):
+                    col_N = idx
+
+            if col_lbl is not None or col_N is not None:
+                if col_lbl is None:
+                    col_lbl = 1 if col_ref == 0 else 0
+                if col_N is None:
+                    col_N = col_lbl + 1
+
+                res['row_debut'] = i + 1  # Données commencent après l'en-tête
+                res['col_ref'] = col_ref
+                res['col_lbl'] = col_lbl
+                res['col_N'] = col_N
+                res['col_N1'] = col_N1
+                return res
+
+    return res
+
+def construire_index(rows_ohada, col_ref=None, col_lbl=None, col_signe=None, col_N=None, col_N1=None, row_debut=None, auto_detect=False):
     """
     Construit deux index depuis une feuille OHADA :
     - idx_ref  : {REF_normalisé: entry}
     - idx_lbl  : {libellé_normalisé: entry}
 
     entry = {'ref', 'lbl', 'signe', 'N', 'N1', 'extras': {}}
+
+    Si auto_detect est True ou si des paramètres essentiels sont None,
+    fait appel à detecter_en_tete_ohada pour déterminer la structure.
     """
+    if auto_detect or row_debut is None or col_lbl is None or col_N is None:
+        detection = detecter_en_tete_ohada(rows_ohada)
+        if row_debut is None:
+            row_debut = detection['row_debut']
+        if col_ref is None and detection['col_ref'] is not None:
+            col_ref = detection['col_ref']
+        if col_lbl is None:
+            col_lbl = detection['col_lbl']
+        if col_N is None:
+            col_N = detection['col_N']
+        if col_N1 is None and detection['col_N1'] is not None:
+            col_N1 = detection['col_N1']
+
     idx_ref = {}
     idx_lbl = {}
     for i, row in enumerate(rows_ohada):
@@ -295,7 +377,7 @@ def construire_index(rows_ohada, col_ref, col_lbl, col_signe, col_N, col_N1, row
         ref   = normaliser(val(rows_ohada, i, col_ref)) if col_ref is not None else ''
         lbl   = normaliser(val(rows_ohada, i, col_lbl))
         signe = str(val(rows_ohada, i, col_signe) or '').strip() if col_signe is not None else ''
-        n_val = val(rows_ohada, i, col_N)
+        n_val = val(rows_ohada, i, col_N) if col_N is not None else None
         n1_val= val(rows_ohada, i, col_N1) if col_N1 is not None else None
 
         if not ref and not lbl:
@@ -1290,12 +1372,22 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
     log_fn("Ouverture Excel…")
     pythoncom.CoInitialize()
     xl = None
+    excel_pid = None
     try:
         # Utiliser DispatchEx pour forcer une nouvelle instance isolée d'Excel
         # Cela évite les conflits avec d'autres fenêtres Excel ouvertes.
         import win32com.client
         xl = win32com.client.DispatchEx("Excel.Application")
         
+        # Récupération du PID d'Excel pour terminaison de secours si nécessaire
+        try:
+            hwnd = getattr(xl, "Hwnd", None)
+            if hwnd:
+                import win32process
+                _, excel_pid = win32process.GetWindowThreadProcessId(int(hwnd))
+        except Exception:
+            excel_pid = None
+
         try:
             xl.Visible = False
             xl.DisplayAlerts = False
@@ -1329,11 +1421,11 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
         log_fn(f"\nSauvegarde → {os.path.basename(path_out)}")
         try:
             wb.SaveAs(os.path.abspath(path_out), FileFormat=52)
+            log_fn(f"✅ Fichier généré : {path_out}")
         except Exception as e:
-            log_fn(f"  ⚠️  SaveAs échoué ({e}), tentative Save…")
-            wb.Save()
+            log_fn(f"  ❌ ÉCHEC DE LA SAUVEGARDE : Impossible d'enregistrer le fichier sous '{path_out}' ({e}).")
+            log_fn("  ⚠️  Le fichier de sortie n'a PAS été créé. Le fichier modèle source est conservé intact.")
         wb.Close(False)
-        log_fn(f"✅ Fichier généré : {path_out}")
 
     finally:
         if xl:
@@ -1349,6 +1441,37 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
                 xl.Quit()
             except Exception as e:
                 log_fn(f"  ⚠️  [B7] Échec xl.Quit() : {e}")
+                # Tentative de terminaison forcée du processus Excel via son PID
+                if excel_pid:
+                    log_fn(f"  ⚠️  [B7] Tentative de terminaison forcée du processus Excel (PID {excel_pid})…")
+                    forced_ok = False
+                    try:
+                        import win32api, win32con
+                        handle = win32api.OpenProcess(win32con.PROCESS_TERMINATE, False, int(excel_pid))
+                        if handle:
+                            win32api.TerminateProcess(handle, -1)
+                            win32api.CloseHandle(handle)
+                            forced_ok = True
+                    except Exception:
+                        try:
+                            import ctypes
+                            PROCESS_TERMINATE = 0x0001
+                            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_TERMINATE, False, int(excel_pid))
+                            if handle:
+                                res = ctypes.windll.kernel32.TerminateProcess(handle, 1)
+                                ctypes.windll.kernel32.CloseHandle(handle)
+                                if res != 0:
+                                    forced_ok = True
+                        except Exception:
+                            forced_ok = False
+
+                    if forced_ok:
+                        log_fn(f"  ✅ [B7] Processus Excel (PID {excel_pid}) terminé de force avec succès.")
+                    else:
+                        log_fn(f"  ❌ [B7] Échec de la terminaison forcée du processus Excel (PID {excel_pid}).")
+                        log_fn("  ⚠️  Veuillez fermer le processus Excel manuellement via le Gestionnaire des tâches.")
+                else:
+                    log_fn("  ⚠️  [B7] PID Excel non disponible pour la terminaison forcée. Veuillez fermer Excel manuellement si nécessaire.")
             try:
                 del xl
             except Exception:

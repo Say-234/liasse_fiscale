@@ -195,25 +195,67 @@ def test_B7_A_excel_cleanup_standard_works():
 
 def test_B7_B_excel_quit_failure_repro():
     """
-    REPRODUCTION : Si Quit() lui-même échoue, aucune fermeture forcée n'est tentée.
+    CORRECTIF B7 : Si Quit() échoue, une tentative de terminaison forcée via PID a lieu.
     """
     with patch("win32com.client.DispatchEx") as mock_dispatch:
         mock_xl = MagicMock()
+        mock_xl.Hwnd = 12345
         mock_dispatch.return_value = mock_xl
         
         # On simule un échec de Quit() (ex: Excel bloqué)
         mock_xl.Quit.side_effect = Exception("Excel cannot quit now")
         
-        # Mock réaliste pour éviter TypeError dans verifier_coherence
         fake_sheet = [[0.0] * 15 for _ in range(60)]
         mock_ohada = {"BILAN": fake_sheet, "RESULTAT": fake_sheet, "TFT": fake_sheet}
+
+        log_calls = []
+        def mock_log(msg):
+            log_calls.append(msg)
         
-        with patch("easyOHADA.lire_ohada", return_value=mock_ohada):
-            # Appel sans crash pour arriver proprement au finally
-            run_import("f.xlsx", "f.xlsm", "out.xlsm", {}, False, False, False)
+        with patch("easyOHADA.lire_ohada", return_value=mock_ohada), \
+             patch("win32process.GetWindowThreadProcessId", return_value=(0, 9999)), \
+             patch("win32api.OpenProcess") as mock_open_proc, \
+             patch("win32api.TerminateProcess") as mock_term_proc, \
+             patch("win32api.CloseHandle"):
+
+            run_import("f.xlsx", "f.xlsm", "out.xlsm", {}, False, False, False, log_fn=mock_log)
         
         assert mock_xl.Quit.call_count == 1
-        # Bug B7 confirmé : Quit a échoué mais le code n'a pas tenté de fermeture forcée.
+        assert any("[B7] Tentative de terminaison forcée du processus Excel (PID 9999)" in msg for msg in log_calls)
+        assert mock_open_proc.called
+        assert mock_term_proc.called
+
+def test_B7_C_saveas_failure_does_not_call_save():
+    """
+    CORRECTIF B7 : Si SaveAs échoue, wb.Save() ne doit JAMAIS être appelé.
+    (Empêche d'écraser le fichier modèle source).
+    """
+    with patch("win32com.client.DispatchEx") as mock_dispatch:
+        mock_xl = MagicMock()
+        mock_wb = MagicMock()
+        mock_xl.Workbooks.Open.return_value = mock_wb
+        mock_dispatch.return_value = mock_xl
+
+        # Simuler un échec de SaveAs
+        mock_wb.SaveAs.side_effect = Exception("SaveAs failed: Permission denied")
+
+        fake_sheet = [[0.0] * 15 for _ in range(60)]
+        mock_ohada = {"BILAN": fake_sheet, "RESULTAT": fake_sheet, "TFT": fake_sheet}
+
+        log_calls = []
+        def mock_log(msg):
+            log_calls.append(msg)
+
+        with patch("easyOHADA.lire_ohada", return_value=mock_ohada):
+            run_import("f.xlsx", "f.xlsm", "out.xlsm", {}, False, False, False, log_fn=mock_log)
+
+        # Assertion négative : wb.Save() ne doit JAMAIS être appelé
+        mock_wb.Save.assert_not_called()
+        # wb.Close(False) doit avoir été appelé
+        mock_wb.Close.assert_called_once_with(False)
+        # Vérification des messages de log
+        assert any("ÉCHEC DE LA SAUVEGARDE" in msg for msg in log_calls)
+        assert any("Le fichier de sortie n'a PAS été créé" in msg for msg in log_calls)
 
 
 # --- B2 : Condition d'écriture des notes ---
