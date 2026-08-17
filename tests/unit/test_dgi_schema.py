@@ -4,7 +4,7 @@ from easyohada.infrastructure.dgi_schema import SchemaDGI
 
 @pytest.fixture
 def path_dgi():
-    return Path("samples/DGI-Etats-Financiers-SN.xlsm")
+    return Path("samples/DGI-Etats-Financiers-BJ.xlsm")
 
 def test_extraction_schema(path_dgi):
     schema = SchemaDGI.depuis_classeur(path_dgi)
