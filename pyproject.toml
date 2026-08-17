@@ -5,6 +5,7 @@ description = "Automatisation de la liasse fiscale DGI Bénin"
 requires-python = ">=3.11"
 dependencies = [
     "openpyxl>=3.1.0",
+    "pywin32>=306",
 ]
 
 [project.optional-dependencies]
@@ -16,6 +17,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 88

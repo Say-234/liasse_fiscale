@@ -5,7 +5,7 @@ Nous avons ajouté un "moteur de résolution d'alias" dans le script d'extractio
 Le script ne se contente plus de lire la cellule indiquée dans les feuilles techniques (ex: `ACTIF!H11`), il va vérifier si cette cellule contient une formule pointant vers une autre feuille (ex: `=BILAN!H11`) et "suit le lien" jusqu'à trouver la cellule de destination réelle.
 
 ## 2. À quoi ça sert ?
-Dans le fichier Excel de la DGI (Sénégal), les feuilles **ACTIF** et **PASSIF** ne sont que des miroirs de la feuille **BILAN**. 
+Dans le fichier Excel de la DGI (Bénin), les feuilles **ACTIF** et **PASSIF** ne sont que des miroirs de la feuille **BILAN**. 
 - Si on écrit directement dans `ACTIF!H11`, on casse la formule Excel et on ne remplit pas la feuille `BILAN`.
 - En résolvant l'alias, le programme découvre que la "vraie" cible est `BILAN!H11`. 
 - Cela garantit que les données sont écrites au bon endroit, là où Excel les attend pour ses propres calculs.

@@ -85,17 +85,42 @@
 
 ---
 
-### Sprint 2 — Rapport d'import + adaptabilité source (Jours 5–8)
-**Objectif** : l'outil dit ce qu'il a fait et s'adapte à Perfecto/Sage.
+### Sprint 2 — Tâche 2 (révisée) : Progression + rapport technique
+**Objectif** : le comptable voit que ça avance et sait immédiatement si la
+liasse a été remplie ou non — rien de plus, rien de moins.
+
+- Barre de progression **grossière** (Infos → Financier → Vérifications →
+  Sauvegarde), pas de détail feuille par feuille à l'écran.
+- Messages d'erreur affichés au comptable = uniquement des échecs
+  **mécaniques** empêchant d'atteindre l'objectif (remplir la liasse) :
+  fichier illisible, écriture impossible, feuille introuvable, processus
+  Excel planté. Jamais de commentaire sur la qualité comptable du bilan —
+  ce n'est pas le rôle de l'outil à cette étape.
+- Historique simple des imports effectués (par profil entreprise) —
+  consultable par un responsable pour suivre le travail d'un collaborateur.
+  Pas encore un rapport d'audit conforme aux normes SI — ça reste une
+  amélioration long terme (voir note ci-dessous).
+
+**Le rapport technique détaillé actuel (logs)** reste, mais devient un
+niveau "développeur" — utile à Salim en cas de bug, jamais montré tel quel
+au comptable.
+
+### Sprint 2 — Tâche 3 : Fixtures de test Perfecto/Sage
+**Objectif** : prouver que la détection auto d'en-tête (Tâche 1, faite) et le
+reste du pipeline fonctionnent réellement sur les deux formats visés, pas
+seulement sur des cas construits à la main.
 
 | Tâche | Fichier |
 |-------|---------|
-| Rapport d'import : `{lignes_ok, lignes_manquantes, erreurs_ecriture}` affiché dans l'IHM et sauvegardé `.txt` | `easyOHADA.py` |
-| Détection automatique ligne d'en-tête OHADA (plus de `o_row_debut` en dur) | `easyOHADA.py` |
-| Détection auto colonnes OHADA (REF, LBL, N, N-1) par en-tête → compatible Perfecto ET Sage | `easyOHADA.py` |
-| Tests : fixture Perfecto + fixture Sage | `tests/` |
+| Fixture représentative d'un export Perfecto (structure réelle, pas juste un extrait synthétique) | `tests/fixtures/` |
+| Fixture représentative d'un export Sage | `tests/fixtures/` |
+| Test bout-en-bout : chaque fixture → liasse remplie sans ligne manquante sur BILAN/RESULTAT/TFT | `tests/` |
 
-**Critère de sortie Sprint 2** : fichier Perfecto ET Sage → liasse sans ligne manquante sur BILAN/RESULTAT/TFT.
+**Critère de sortie Sprint 2** : fichier Perfecto ET Sage → liasse sans
+ligne manquante sur BILAN/RESULTAT/TFT. **Pas encore atteint** — la Tâche 1
+(détection d'en-tête) est validée par des tests unitaires ciblés
+(`test_sprint2_adaptabilite.py`), mais aucun test bout-en-bout sur un vrai
+export complet n'existe encore.
 
 ---
 
@@ -166,6 +191,18 @@ easyOHADA/
 7. **Chaque sprint terminé** = mise à jour du statut dans `taches.md`.
 
 ---
+### Note long terme (post-Sprint 4, pas maintenant)
+Rapport d'audit conforme aux normes de système d'information (à creuser :
+COBIT, ISO 27001, piste d'audit ISAE) — pertinent seulement si l'outil
+prend de l'ampleur commercialement. Le catalogue de contrôles de cohérence
+(Sprint 3) sert de brique de départ pour ce futur rapport, mais reste
+interne/log pour l'instant, jamais bloquant côté comptable.
+- Sécurité (Salim, 2026-08-15) : COM AutomationSecurity=3 pour désactiver
+  les macros à l'ouverture (à faire dès Sprint 2, correctif léger).
+  Hash SHA-256 dans l'historique des imports (infalsifiabilité, Sprint 2
+  Tâche 2). Licence anti-piratage, sécurité SaaS, audit formel : reportés
+  à la décision de forme finale (fin Sprint 3).
+
 
 ## Prompt de démarrage de session (copier-coller)
 
@@ -177,7 +214,6 @@ Fichier(s) : [...]
 Contrainte : ne pas casser [bug déjà corrigé].
 Montre-moi le code complet avant d'exécuter.
 ```
-
 ---
 
 *Dernière mise à jour : 2026-08-10 — Plan initial défini avec Salim.*
