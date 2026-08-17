@@ -5,3 +5,5 @@ venv/
 .ruff_cache/
 .mypy_cache/
 *.log
+
+uv.lock

@@ -25,7 +25,7 @@ easyOHADA — Application desktop pour l'automatisation de la liasse fiscale DGI
 =============================================================================
 """
 
-import sys, os, shutil, json, re, threading
+import sys, os, shutil, json, re, threading, hashlib
 import datetime as dt
 from pathlib import Path
 from difflib import get_close_matches
@@ -1351,7 +1351,16 @@ def verifier_notes_resultat(ohada: dict, wb_dgi_com, log_fn):
 def run_import(path_ohada: str, path_dgi: str, path_out: str,
                infos: dict, faire_backup: bool,
                faire_entreprise: bool, faire_financier: bool,
-               log_fn=print):
+               log_fn=print, progress_fn=None):
+
+    def _progress(etape: int, libelle: str):
+        if progress_fn:
+            try:
+                progress_fn(etape, libelle)
+            except Exception:
+                pass
+
+    resultat = {'succes': True, 'message': None}
 
     if not HAS_WIN32 or not HAS_OPENPYXL:
         raise RuntimeError("Installez : pip install pywin32 openpyxl")
@@ -1378,7 +1387,15 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
         # Cela évite les conflits avec d'autres fenêtres Excel ouvertes.
         import win32com.client
         xl = win32com.client.DispatchEx("Excel.Application")
-        
+
+        # Sécurité : force la désactivation de toute macro à l'ouverture
+        # programmatique du classeur DGI (msoAutomationSecurityForceDisable = 3,
+        # MsoAutomationSecurity enum — learn.microsoft.com/office/vba/api/office.msoautomationsecurity)
+        try:
+            xl.AutomationSecurity = 3
+        except Exception as e:
+            log_fn(f"  ⚠️  [SECURITE] Impossible de forcer la désactivation des macros : {e}")
+
         # Récupération du PID d'Excel pour terminaison de secours si nécessaire
         try:
             hwnd = getattr(xl, "Hwnd", None)
@@ -1399,11 +1416,13 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
         log_fn("  ✅ Fichiers ouverts")
 
         # 4. Infos entreprise
+        _progress(1, "Infos entreprise")
         if faire_entreprise:
             log_fn("\n── Informations entreprise ──")
             remplir_infos_entreprise(wb, infos, log_fn)
 
         # 5. Données financières
+        _progress(2, "Données financières")
         if faire_financier:
             log_fn("\n── Données financières ──────")
             mapper_bilan(ohada, wb, log_fn)
@@ -1413,11 +1432,19 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
             mapper_note2(wb, log_fn)
             mapper_toutes_notes(ohada, wb, log_fn)
 
-        # 6. Vérifications
-        verifier_coherence(ohada, wb, log_fn)
-        verifier_notes_resultat(ohada, wb, log_fn)
+        # 6. Vérifications — résultats toujours informatifs (log), jamais bloquants
+        _progress(3, "Vérifications")
+        try:
+            verifier_coherence(ohada, wb, log_fn)
+        except Exception as e:
+            log_fn(f"  ⚠️  Vérification de cohérence interrompue (non bloquant) : {e}")
+        try:
+            verifier_notes_resultat(ohada, wb, log_fn)
+        except Exception as e:
+            log_fn(f"  ⚠️  Vérification croisée notes interrompue (non bloquant) : {e}")
 
         # 7. Sauvegarde
+        _progress(4, "Sauvegarde")
         log_fn(f"\nSauvegarde → {os.path.basename(path_out)}")
         try:
             wb.SaveAs(os.path.abspath(path_out), FileFormat=52)
@@ -1425,6 +1452,7 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
         except Exception as e:
             log_fn(f"  ❌ ÉCHEC DE LA SAUVEGARDE : Impossible d'enregistrer le fichier sous '{path_out}' ({e}).")
             log_fn("  ⚠️  Le fichier de sortie n'a PAS été créé. Le fichier modèle source est conservé intact.")
+            resultat = {'succes': False, 'message': f"Écriture impossible : {e}"}
         wb.Close(False)
 
     finally:
@@ -1482,6 +1510,8 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
             pythoncom.CoUninitialize()
         except Exception:
             pass
+
+    return resultat
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1645,6 +1675,8 @@ CODE_TO_PAYS = {v: k for k, v in PAYS_CODES.items()}
 CODE_TO_ACTIVITE = {v: k for k, v in CODES_ACTIVITE_MAP.items()}
 
 PROFIL_FILE = Path(os.path.expanduser("~")) / ".liasse_ohada_db.json"
+HISTORIQUE_FILE = Path(os.path.expanduser("~")) / ".liasse_ohada_historique.json"
+HISTORIQUE_MAX = 200
 
 def charger_profils() -> dict:
     """Charge la base de données des entreprises {ifu: data}."""
@@ -1660,6 +1692,35 @@ def sauvegarder_profils(db: dict):
     """Sauvegarde la base de données complète."""
     with open(PROFIL_FILE, 'w', encoding='utf-8') as f:
         json.dump(db, f, ensure_ascii=False, indent=2)
+
+def charger_historique() -> list:
+    """Charge l'historique des imports (le plus récent en premier)."""
+    if HISTORIQUE_FILE.exists():
+        try:
+            with open(HISTORIQUE_FILE, encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
+
+def ajouter_historique(entree: dict):
+    """Insère une entrée en tête de l'historique et purge au-delà de HISTORIQUE_MAX."""
+    hist = charger_historique()
+    hist.insert(0, entree)
+    hist = hist[:HISTORIQUE_MAX]
+    with open(HISTORIQUE_FILE, 'w', encoding='utf-8') as f:
+        json.dump(hist, f, ensure_ascii=False, indent=2)
+
+def hash_fichier(chemin: str):
+    """SHA-256 du fichier, ou None s'il est illisible/inexistant."""
+    try:
+        h = hashlib.sha256()
+        with open(chemin, 'rb') as f:
+            for bloc in iter(lambda: f.read(65536), b''):
+                h.update(bloc)
+        return h.hexdigest()
+    except Exception:
+        return None
 
 
 class LiasseApp(tk.Tk):
@@ -1721,6 +1782,7 @@ class LiasseApp(tk.Tk):
         self._tab_entreprise(nb)
         self._tab_exercice(nb)
         self._tab_lancer(nb)
+        self._tab_historique(nb)
 
     def _scrollable(self, nb, titre):
         frame = ttk.Frame(nb)
@@ -2117,6 +2179,20 @@ class LiasseApp(tk.Tk):
         btn.pack(fill='x', padx=18, pady=(4,10))
         self.btn_run = btn
 
+        # Barre de progression : Infos → Financier → Vérifications → Sauvegarde
+        prog_f = tk.Frame(p, bg=self.C['bg'])
+        prog_f.pack(fill='x', padx=18, pady=(0,8))
+        self._var_progress_label = tk.StringVar(value="")
+        tk.Label(prog_f, textvariable=self._var_progress_label,
+                 bg=self.C['bg'], fg=self.C['muted'], font=('Segoe UI',9)).pack(anchor='w')
+        style = ttk.Style(self)
+        style.configure('Import.Horizontal.TProgressbar',
+                        troughcolor=self.C['surface'], background=self.C['blue'])
+        self.progress_bar = ttk.Progressbar(prog_f, style='Import.Horizontal.TProgressbar',
+                                             orient='horizontal', mode='determinate',
+                                             maximum=4, value=0)
+        self.progress_bar.pack(fill='x', pady=(2,0))
+
         # Journal
         tk.Label(p, text="Journal d'exécution", bg=self.C['bg'], fg=self.C['accent'],
                  font=('Segoe UI',10,'bold')).pack(anchor='w', padx=18, pady=(6,3))
@@ -2136,6 +2212,37 @@ class LiasseApp(tk.Tk):
         self.log_w.tag_config('head', foreground=self.C['accent'],
                               font=('Consolas',9,'bold'))
 
+    def _tab_historique(self, nb):
+        p = self._scrollable(nb, "  🕘 Historique  ")
+
+        c = self._card(p, "Historique des imports", pady_top=18)
+        tk.Button(c, text="🔄 Actualiser", command=self._maj_historique,
+                  bg=self.C['surface'], fg=self.C['accent'],
+                  activebackground=self.C['border'], relief='flat',
+                  cursor='hand2', font=('Segoe UI',9)).pack(anchor='w', pady=(0,8))
+
+        style = ttk.Style(self)
+        style.configure('Historique.Treeview',
+                        background=self.C['input'], fieldbackground=self.C['input'],
+                        foreground=self.C['text'], rowheight=24)
+        style.configure('Historique.Treeview.Heading',
+                        background=self.C['surface'], foreground=self.C['accent'])
+
+        cols = ('date','entreprise','ifu','statut','resume','hash')
+        self._tv_historique = ttk.Treeview(p, columns=cols, show='headings',
+                                            style='Historique.Treeview', height=18)
+        for col, txt, w in [
+            ('date','Date',140), ('entreprise','Entreprise',180), ('ifu','IFU',110),
+            ('statut','Statut',80), ('resume','Résumé',260), ('hash','Empreinte',110),
+        ]:
+            self._tv_historique.heading(col, text=txt)
+            self._tv_historique.column(col, width=w, anchor='w')
+        self._tv_historique.tag_configure('succes', foreground=self.C['green'])
+        self._tv_historique.tag_configure('echec', foreground=self.C['red'])
+        self._tv_historique.pack(fill='both', expand=True, padx=18, pady=(0,16))
+
+        self._maj_historique()
+
     # ── Logique UI ────────────────────────────────────────────────────────────
     def _log(self, msg: str):
         tag = ('ok'   if any(x in msg for x in ['✅','OK','ok']) else
@@ -2147,6 +2254,40 @@ class LiasseApp(tk.Tk):
         self.log_w.see('end')
         self.log_w.configure(state='disabled')
         self.update_idletasks()
+
+    def _set_progress(self, etape: int, libelle: str = ''):
+        self.progress_bar['value'] = etape
+        self._var_progress_label.set(f"Étape {etape}/4 — {libelle}" if etape else "")
+
+    def _maj_historique(self):
+        if not hasattr(self, '_tv_historique'):
+            return
+        for item in self._tv_historique.get_children():
+            self._tv_historique.delete(item)
+        for entree in charger_historique():
+            h = entree.get('hash_sha256')
+            self._tv_historique.insert('', 'end', values=(
+                entree.get('date',''), entree.get('entreprise',''),
+                entree.get('ifu',''),
+                'Succès' if entree.get('statut') == 'succes' else 'Échec',
+                entree.get('resume',''),
+                (h[:12] + '…') if h else '—',
+            ), tags=(entree.get('statut',''),))
+
+    def _enregistrer_historique(self, infos: dict, succes: bool, resume: str, chemin_sortie: str = None):
+        entree = {
+            'date': dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            'ifu': infos.get('ifu') or '',
+            'entreprise': infos.get('denomination') or '',
+            'statut': 'succes' if succes else 'echec',
+            'resume': resume,
+            'hash_sha256': hash_fichier(chemin_sortie) if (succes and chemin_sortie) else None,
+        }
+        try:
+            ajouter_historique(entree)
+        except Exception:
+            pass
+        self.after(0, self._maj_historique)
 
     def _importer_ancien(self):
         f = self._vars.get('dgi_ancien', tk.StringVar()).get().strip()
@@ -2235,22 +2376,31 @@ class LiasseApp(tk.Tk):
         self.log_w.configure(state='normal')
         self.log_w.delete('1.0','end')
         self.log_w.configure(state='disabled')
+        self._set_progress(0, "")
         self.btn_run.config(state='disabled', text="⏳ Import en cours…")
 
         def run():
             try:
-                run_import(
+                resultat = run_import(
                     ohada, dgi, out, infos,
                     faire_backup    = self._var_backup.get(),
                     faire_entreprise= self._var_entreprise.get(),
                     faire_financier = self._var_financier.get(),
-                    log_fn          = self._log
+                    log_fn          = self._log,
+                    progress_fn     = lambda etape, libelle: self.after(0, self._set_progress, etape, libelle),
                 )
-                self.after(0, lambda: messagebox.showinfo(
-                    "Terminé", f"✅ Import terminé !\n\n{out}"))
+                if resultat and not resultat.get('succes', True):
+                    msg = resultat.get('message') or "Échec de l'écriture du fichier de sortie."
+                    self._enregistrer_historique(infos, False, msg[:200])
+                    self.after(0, lambda m=msg: messagebox.showerror("Erreur d'écriture", m))
+                else:
+                    self._enregistrer_historique(infos, True, os.path.basename(out), chemin_sortie=out)
+                    self.after(0, lambda: messagebox.showinfo(
+                        "Terminé", f"✅ Import terminé !\n\n{out}"))
             except Exception as e:
                 self._log(f"❌ ERREUR : {e}")
                 import traceback; self._log(traceback.format_exc())
+                self._enregistrer_historique(infos, False, str(e)[:200])
                 self.after(0, lambda: messagebox.showerror("Erreur", str(e)))
             finally:
                 self.after(0, lambda: self.btn_run.config(

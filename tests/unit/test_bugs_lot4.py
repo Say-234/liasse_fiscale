@@ -258,6 +258,60 @@ def test_B7_C_saveas_failure_does_not_call_save():
         assert any("Le fichier de sortie n'a PAS été créé" in msg for msg in log_calls)
 
 
+def test_run_import_retourne_echec_si_saveas_echoue():
+    """
+    NOUVEAU (Sprint 2 - IHM) : si SaveAs échoue, run_import() doit retourner
+    un statut exploitable par l'IHM ({'succes': False, 'message': ...}) au lieu
+    de se terminer silencieusement comme si tout allait bien — c'est ce statut
+    qui permet à l'IHM d'afficher une erreur bloquante pour une écriture
+    impossible, sans changer le comportement B7 existant (pas d'exception levée,
+    wb.Close(False) toujours appelé).
+    """
+    with patch("win32com.client.DispatchEx") as mock_dispatch:
+        mock_xl = MagicMock()
+        mock_wb = MagicMock()
+        mock_xl.Workbooks.Open.return_value = mock_wb
+        mock_dispatch.return_value = mock_xl
+
+        mock_wb.SaveAs.side_effect = Exception("Permission denied")
+
+        fake_sheet = [[0.0] * 15 for _ in range(60)]
+        mock_ohada = {"BILAN": fake_sheet, "RESULTAT": fake_sheet, "TFT": fake_sheet}
+
+        with patch("easyOHADA.lire_ohada", return_value=mock_ohada):
+            resultat = run_import(
+                "f.xlsx", "f.xlsm", "out.xlsm", {}, False, False, False,
+                log_fn=lambda m: None,
+            )
+
+        assert resultat['succes'] is False
+        assert "Permission denied" in resultat['message']
+
+
+def test_run_import_retourne_succes_si_tout_ok():
+    """
+    NOUVEAU (Sprint 2 - IHM) : si SaveAs réussit, run_import() retourne
+    {'succes': True, 'message': None} — c'est ce que l'IHM utilise pour
+    afficher le message de succès et alimenter l'historique.
+    """
+    with patch("win32com.client.DispatchEx") as mock_dispatch:
+        mock_xl = MagicMock()
+        mock_wb = MagicMock()
+        mock_xl.Workbooks.Open.return_value = mock_wb
+        mock_dispatch.return_value = mock_xl
+
+        fake_sheet = [[0.0] * 15 for _ in range(60)]
+        mock_ohada = {"BILAN": fake_sheet, "RESULTAT": fake_sheet, "TFT": fake_sheet}
+
+        with patch("easyOHADA.lire_ohada", return_value=mock_ohada):
+            resultat = run_import(
+                "f.xlsx", "f.xlsm", "out.xlsm", {}, False, False, False,
+                log_fn=lambda m: None,
+            )
+
+        assert resultat == {'succes': True, 'message': None}
+
+
 # --- B2 : Condition d'écriture des notes ---
 
 def test_B2_notes_non_ecrites_si_pas_financier():

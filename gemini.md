@@ -1,6 +1,34 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-08-14 18:40
+Auteur : Assistant / Salim
+Contexte : Sprint 2 — Tâche 1 (Détection automatique des en-têtes et colonnes OHADA pour compatibilité Perfecto & Sage)
+Actions réalisées :
+- Ajout de la fonction `detecter_en_tete_ohada()` dans `easyOHADA.py`.
+- Mise à jour de `construire_index()` avec mode `auto_detect` et fallback rétrocompatible.
+- Création du fichier de test `tests/unit/test_sprint2_adaptabilite.py` (fixtures Perfecto, Sage, Notes).
+- Validation de la suite complète de tests unitaires (18/18 tests 100% PASS).
+Décisions prises :
+- Utilisation du scanner à mots-clés (`ref`, `libelle`, `net`, `n-1`, etc.) sur les 20 premières lignes pour s'adapter à n'importe quel décalage d'export.
+Problèmes rencontrés : Aucun.
+Prochaines étapes : Tâche 2 du Sprint 2 (Rapport d'importation global `{lignes_ok, lignes_manquantes, erreurs_ecriture}`, affichage IHM et export `.txt`).
+Références : PLAN_PRODUCTION.md, easyOHADA.py, tests/unit/test_sprint2_adaptabilite.py
+---
+Date : 2026-08-14 16:31
+Auteur : Assistant / Salim
+Contexte : Finalisation du Bug B7 (Sprint 1, dernier point ouvert du Plan de Production)
+Actions réalisées :
+- Ajout de la terminaison forcée du processus Excel via son PID dans `run_import()` de `easyOHADA.py` en cas d'échec de `xl.Quit()`.
+- Suppression de `wb.Save()` dans le bloc d'échec de `wb.SaveAs(...)` dans `easyOHADA.py` pour éviter d'écraser le fichier modèle source vierge.
+- Adaptation et ajout de tests unitaires dans `tests/unit/test_bugs_lot4.py` (`test_B7_B_excel_quit_failure_repro` et `test_B7_C_saveas_failure_does_not_call_save`).
+- Validation de l'ensemble de la suite de tests unitaires (14 tests unitaires 100% PASS).
+Décisions prises :
+- Sprint 1 validé et clôturé.
+Problèmes rencontrés : Aucun.
+Prochaines étapes : Passer au Sprint 2 (Rapport d'import + adaptabilité source Perfecto/Sage).
+Références : PLAN_PRODUCTION.md, easyOHADA.py, tests/unit/test_bugs_lot4.py
+---
 Date : 2026-08-10 01:25
 Auteur : Assistant / Salim
 Contexte : Suite du Sprint 1 — Correction du bug B2 et renforcement du nettoyage COM (B7) + Commit Git
