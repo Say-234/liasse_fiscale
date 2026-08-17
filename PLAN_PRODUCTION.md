@@ -26,7 +26,7 @@
 | **Architecture** | Clean architecture modulaire `src/easyohada/` — extraction progressive, pas de réécriture totale d'un coup |
 | **IHM** | `easyOHADA.py` reste le point d'entrée Tkinter ; les modules `src/` sont appelés depuis lui |
 | **Écriture Excel** | COM (`win32com`) — ne jamais basculer sur openpyxl pour l'écriture (détruit les macros VBA) |
-| **Schéma DGI** | Chargé depuis `mappings/dgi_sn_2024.json` (LOT-1, fait ✅) — ne pas recoder des coordonnées en dur |
+| **Schéma DGI** | Chargé depuis `mappings/dgi_bj_2024.json` (LOT-1, fait ✅) — ne pas recoder des coordonnées en dur |
 | **Modèle éco** | Desktop `.exe` + licence Ed25519 (recommandé) — à confirmer avant Sprint 4 |
 | **Zéros** | `0` déclaré ≠ case vide — distinguer `None` (ne pas écrire) de `0.0` (écrire) |
 
@@ -35,7 +35,7 @@
 ## État du projet au démarrage de ce plan
 
 ### Fait ✅
-- LOT-1 : `src/easyohada/infrastructure/dgi_schema.py` + `mappings/dgi_sn_2024.json`
+- LOT-1 : `src/easyohada/infrastructure/dgi_schema.py` + `mappings/dgi_bj_2024.json`
 - Tests unitaires LOT-1 : `tests/unit/test_dgi_schema.py`
 - Tests reproduction LOT-4 : `tests/unit/test_bugs_lot4.py` (B1/B2/B3/B4/B7 documentés)
 - Correctif Bug B1 : `max_row` dérivé du schéma DGI appliqué et vérifié (`a2e22e1`)
@@ -58,7 +58,7 @@
 - **Symptôme** : `UsedRange.Rows.Count` ne donne pas l'index de la dernière
   ligne si `UsedRange` ne commence pas en ligne 1 → postes non parcourus.
 - **Solution validée** :
-  1. `charger_schema_dgi(log_fn)` → charge `mappings/dgi_sn_2024.json`,
+  1. `charger_schema_dgi(log_fn)` → charge `mappings/dgi_bj_2024.json`,
      retourne `None` si absent (jamais de crash).
   2. `obtenir_max_row_onglet(schema, nom_onglet)` → lit `derniere_cellule`
      du tableau, ou max des numéros de ligne des champs.
@@ -159,7 +159,7 @@ easyOHADA/
 ├── taches.md                 ← Suivi fin des tâches
 ├── gemini.md                 ← Journal de session
 ├── mappings/
-│   └── dgi_sn_2024.json      ← Schéma DGI ✅
+│   └── dgi_bj_2024.json      ← Schéma DGI ✅
 └── src/easyohada/
     ├── infrastructure/
     │   ├── dgi_schema.py     ← ✅ Fait
@@ -184,7 +184,7 @@ easyOHADA/
 
 1. **1 session = 1 tâche précise** d'un sprint. Ne pas sauter de sprint.
 2. **Toujours montrer le code avant d'exécuter** — Salim valide d'abord.
-3. **Ne jamais coder des coordonnées en dur** — utiliser `mappings/dgi_sn_2024.json`.
+3. **Ne jamais coder des coordonnées en dur** — utiliser `mappings/dgi_bj_2024.json`.
 4. **Ne jamais écrire dans une cellule qui contient une formule** (`HasFormula`).
 5. **Ne jamais utiliser openpyxl pour écrire** dans le `.xlsm` DGI.
 6. **Chaque modification** = mise à jour de `gemini.md` (journal de session).

@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import MagicMock, patch
 from easyOHADA import ecrire_cellule, appliquer_signe, run_import, copier_feuille_generique
+from easyohada.infrastructure.dgi_schema import SchemaDGI, TableauDGI, ChampDGI
 
 # --- B4 : Non-régression (0 doit être ignoré pour protéger les ratios) ---
 
@@ -91,35 +92,41 @@ def test_B1_used_range_bounds_repro():
     assert mock_ws.Cells.call_count >= 9980
 
 
+def _champ(cellule_reelle=None, cellule_declare=None):
+    return ChampDGI(
+        code_tableau="T", code_ligne="L", ref_syscohada=None,
+        libelle_ligne="", libelle_colonne="NET", code_champ="C",
+        onglet_declare="NOTE", cellule_declare=cellule_declare,
+        onglet_reel="NOTE", cellule_reelle=cellule_reelle,
+    )
+
+def _tableau(onglet, derniere_cellule, champs):
+    return TableauDGI(
+        code="T", titre="", type_="Fixe", onglet=onglet,
+        premiere_cellule="A1", derniere_cellule=derniere_cellule,
+        champs=tuple(champs),
+    )
+
 def test_B1_obtenir_max_row_onglet():
     """
-    Vérifie la fonction obtenir_max_row_onglet sur un schéma mocké.
+    Vérifie la fonction obtenir_max_row_onglet sur un vrai SchemaDGI (schéma
+    LOT-1 par attributs, pas un dict JSON brut).
     """
     from easyOHADA import obtenir_max_row_onglet
 
     assert obtenir_max_row_onglet(None, "NOTE 1") is None
     assert obtenir_max_row_onglet({}, "NOTE 1") is None
 
-    mock_schema = {
-        "tableaux": [
-            {
-                "onglet": "NOTE 1",
-                "derniere_cellule": "C45",
-                "champs": [{"cellule_reelle": "A10"}]
-            },
-            {
-                "onglet": "NOTE 2",
-                "derniere_cellule": None,
-                "champs": [
-                    {"cellule_reelle": "B15", "cellule_declare": "B12"},
-                    {"cellule_reelle": "B22", "cellule_declare": "B20"}
-                ]
-            }
-        ]
-    }
-    assert obtenir_max_row_onglet(mock_schema, "NOTE 1") == 45
-    assert obtenir_max_row_onglet(mock_schema, "NOTE 2") == 22
-    assert obtenir_max_row_onglet(mock_schema, "NOTE INEXISTANTE") is None
+    schema = SchemaDGI(tableaux=[
+        _tableau("NOTE 1", "C45", [_champ(cellule_reelle="A10")]),
+        _tableau("NOTE 2", None, [
+            _champ(cellule_reelle="B15", cellule_declare="B12"),
+            _champ(cellule_reelle="B22", cellule_declare="B20"),
+        ]),
+    ])
+    assert obtenir_max_row_onglet(schema, "NOTE 1") == 45
+    assert obtenir_max_row_onglet(schema, "NOTE 2") == 22
+    assert obtenir_max_row_onglet(schema, "NOTE INEXISTANTE") is None
 
 
 # --- B3 : Exceptions silencieuses ---

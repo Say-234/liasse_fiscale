@@ -70,14 +70,14 @@ Actions réalisées :
 - Mise à jour de `dgi_schema.py` avec résolution récursive d'alias par regex.
 - Modification de `ChampDGI` pour stocker `onglet_declare/reel` et `cellule_declare/reel`.
 - Mise à jour des tests unitaires (`test_par_ref`) pour vérifier les alias.
-- Régénération de `mappings/dgi_sn_2024.json`.
+- Régénération de `mappings/dgi_bj_2024.json`.
 - Mise à jour de `taches.md` (LOT-1 marqué comme fait).
 Décisions prises : 
 - Chargement double du classeur (data_only=True/False) pour gérer à la fois les calculs système et les formules d'alias utilisateur.
 - Utilisation d'une protection anti-cycle dans la résolution d'alias.
 Problèmes rencontrés : Aucun, les 175 alias identifiés (ACTIF/PASSIF) sont correctement redirigés vers BILAN.
 Prochaines étapes : Démarrer le LOT-4 (Correction des bugs critiques).
-Références : src/easyohada/infrastructure/dgi_schema.py, tests/unit/test_dgi_schema.py, mappings/dgi_sn_2024.json
+Références : src/easyohada/infrastructure/dgi_schema.py, tests/unit/test_dgi_schema.py, mappings/dgi_bj_2024.json
 ---
 
 Objectif

@@ -149,7 +149,7 @@ def parse_date_utilisateur(s: str):
 
 def charger_schema_dgi(log_fn=print):
     """
-    Charge le schéma DGI depuis le fichier JSON dgi_sn_2024.json.
+    Charge le schéma DGI depuis le fichier JSON dgi_bj_2024.json.
     """
     try:
         import sys
@@ -160,7 +160,7 @@ def charger_schema_dgi(log_fn=print):
             
         from easyohada.infrastructure.dgi_schema import SchemaDGI
         
-        json_path = script_dir / "mappings" / "dgi_sn_2024.json"
+        json_path = script_dir / "mappings" / "dgi_bj_2024.json"
         if not json_path.exists():
             log_fn(f"  ⚠️  Fichier de schéma introuvable à : {json_path}")
             return None
@@ -418,59 +418,6 @@ def chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil=0.72):
 # ─────────────────────────────────────────────────────────────────────────────
 # MOTEUR GENERIQUE DE COPIE (feuilles simples)
 # ─────────────────────────────────────────────────────────────────────────────
-
-def charger_schema_dgi(log_fn=print) -> dict | None:
-    """
-    Charge le schéma DGI depuis mappings/dgi_sn_2024.json (chemin relatif au
-    script). Retourne le dict JSON brut, ou None si le fichier est absent ou
-    invalide — jamais de crash.
-    """
-    try:
-        json_path = Path(__file__).parent / "mappings" / "dgi_sn_2024.json"
-        if not json_path.exists():
-            log_fn(f"⚠️  [B1] Schéma DGI introuvable : {json_path} — repli UsedRange.")
-            return None
-        with open(json_path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as exc:
-        log_fn(f"⚠️  [B1] Impossible de charger le schéma DGI ({exc}) — repli UsedRange.")
-        return None
-
-
-def obtenir_max_row_onglet(schema: dict | None, nom_onglet: str) -> int | None:
-    """
-    Parcourt schema['tableaux'] filtrés par onglet == nom_onglet et calcule
-    la dernière ligne effective :
-      - utilise derniere_cellule si renseignée,
-      - sinon prend le max des numéros de ligne parmi cellule_reelle et
-        cellule_declare de tous les champs du tableau.
-    Retourne le maximum absolu, ou None si l'onglet n'a aucun tableau associé.
-    """
-    if schema is None:
-        return None
-
-    def _row_num(cellule: str | None) -> int:
-        if not cellule:
-            return 0
-        m = re.match(r"[A-Za-z]+(\d+)", str(cellule))
-        return int(m.group(1)) if m else 0
-
-    max_row = 0
-    found = False
-    for t in schema.get("tableaux", []):
-        if t.get("onglet") != nom_onglet:
-            continue
-        found = True
-        if t.get("derniere_cellule"):
-            max_row = max(max_row, _row_num(t["derniere_cellule"]))
-        for c in t.get("champs", []):
-            max_row = max(
-                max_row,
-                _row_num(c.get("cellule_reelle")),
-                _row_num(c.get("cellule_declare")),
-            )
-    return max_row if found else None
-
 
 def copier_feuille_generique(rows_ohada, ws_dgi_com,
                               o_col_ref, o_col_lbl, o_col_signe, o_col_N, o_col_N1, o_row_debut,
