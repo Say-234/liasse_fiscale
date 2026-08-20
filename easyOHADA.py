@@ -1328,6 +1328,7 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
     log_fn("Ouverture Excel…")
     pythoncom.CoInitialize()
     xl = None
+    wb = None
     excel_pid = None
     try:
         # Utiliser DispatchEx pour forcer une nouvelle instance isolée d'Excel
@@ -1403,6 +1404,43 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
         wb.Close(False)
 
     finally:
+        import gc
+        # Libérer le proxy COM du classeur AVANT xl.Quit() (bonne hygiène
+        # COM : ne jamais garder de référence à un sous-objet après avoir
+        # demandé la fermeture de son parent). gc.collect() force la
+        # finalisation immédiate même si une future modification introduit
+        # un cycle de références.
+        #
+        # NOTE (investigation 2026-08-20) : ceci NE supprime PAS le
+        # "Windows fatal exception: code 0x80010108/0x800706ba" qui peut
+        # apparaître dans stderr sur del xl / CoUninitialize() après un
+        # import réussi. Diagnostic exhaustif (repro isolés, pywin32 312 /
+        # Python 3.14.6) : le fault se reproduit même en confirmant via
+        # l'OS (tasklist) que le process Excel est bel et bien terminé
+        # (Quit() normal ou terminaison forcée) AVANT de relâcher le
+        # dernier proxy Python — donc pas un problème d'ordre de
+        # libération ni de timing côté application, mais très probablement
+        # une incompatibilité bas niveau pythoncom/pywin32 avec cette
+        # version de Python lors du teardown de l'apartment COM. Ce n'est
+        # jamais une exception Python catchable (le try/except ci-dessous
+        # ne l'attrape pas), et ça n'affecte jamais le résultat : run_import()
+        # retourne toujours succes=True, le fichier de sortie est correct,
+        # aucun process Excel ne survit. Ne pas essayer de le supprimer par
+        # de l'attente (WaitForSingleObject) ou de la terminaison forcée
+        # préventive : testé, inefficace, et ça ajoute de la latence pour
+        # rien. Confirmé invisible en usage réel : lancé hors pytest, sans
+        # faulthandler.enable() (conditions de la GUI, dont le callback de
+        # log écrit dans un widget Tk, jamais sur la console), stderr est
+        # vide et l'import se termine normalement pour l'utilisateur.
+        # Bug pywin32 connu de longue date, cause racine jamais identifiée :
+        # https://github.com/mhammond/pywin32/issues/1761
+        # Voir PLAN_PRODUCTION.md pour le détail du diagnostic.
+        if wb is not None:
+            try:
+                del wb
+            except Exception:
+                pass
+            gc.collect()
         if xl:
             try:
                 xl.ScreenUpdating = True
@@ -1451,7 +1489,6 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
                 del xl
             except Exception:
                 pass
-        import gc
         gc.collect()
         try:
             pythoncom.CoUninitialize()

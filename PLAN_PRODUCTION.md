@@ -81,6 +81,32 @@
 - **Symptôme** : `xl.Quit()` sans libération COM → `EXCEL.EXE` résiduel.
 - **Solution** : `try/finally` garantit `wb.Close()` + `xl.Quit()` + `del` + `gc.collect()`.
 
+#### Fault connu (non bloquant) — `Windows fatal exception: code 0x80010108 / 0x800706ba`
+- **Symptôme** : sous pytest ou tout code appelant `faulthandler.enable()`, un
+  fatal exception COM (`RPC_E_DISCONNECTED` / `RPC_E_SERVERUNAVAILABLE`)
+  peut s'afficher sur stderr pendant le nettoyage COM de `run_import()`
+  (`del wb`, `del xl` ou `pythoncom.CoUninitialize()`), même après un
+  import 100% réussi.
+- **Diagnostic (2026-08-20)** : reproduit isolément et de façon fiable
+  (pywin32 312 / Python 3.14.6). Exhaustivement testé et écarté : mauvais
+  PID capturé, `DisplayAlerts` bloquant, attente passive avant
+  libération, attente + terminaison forcée **avec confirmation OS
+  (`tasklist`) que le process Excel est bien mort** avant `del xl` — le
+  fault se reproduit quand même dans ce dernier cas, ce qui exclut un
+  problème d'ordre de libération ou de timing côté application. Ticket
+  pywin32 connu de longue date sur ce type de crash, cause racine jamais
+  identifiée : [mhammond/pywin32#1761](https://github.com/mhammond/pywin32/issues/1761).
+- **Impact réel** : aucun. `run_import()` retourne toujours
+  `succes=True`, le fichier de sortie est correct, aucun process Excel
+  ne survit. Confirmé **invisible en usage réel** : lancé hors pytest,
+  sans `faulthandler.enable()` (conditions exactes de la GUI Tkinter,
+  dont le callback de log écrit dans un widget `Text`, jamais sur la
+  console), stderr est vide (0 octet) et le script se termine normalement.
+- **Décision** : ne pas tenter de le supprimer davantage (chassé sans
+  succès via réordonnancement, attente, terminaison forcée) — documenté
+  ici et en commentaire dans `easyOHADA.py` au-dessus du bloc `finally`
+  de `run_import()`.
+
 **Critère de sortie Sprint 1** : `pytest tests/unit/test_bugs_lot4.py` → tout vert.
 
 ---

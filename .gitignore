@@ -7,3 +7,6 @@ venv/
 *.log
 
 uv.lock
+
+# Fichiers hors-sujet (autre projet), ne jamais proposer au commit
+btp-rental-spec.pdf
