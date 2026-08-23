@@ -151,15 +151,49 @@ export complet n'existe encore.
 ---
 
 ### Sprint 3 — Structure modulaire + contrôles de cohérence (Jours 9–12)
-**Objectif** : code organisé, alertes comptables avant enregistrement.
+**Objectif** : code organisé, alertes comptables **informatives** avant
+enregistrement — jamais bloquantes pour le comptable en usage courant
+(pas câblées dans le flux `run_import()` de façon à interrompre
+l'import ; "BLOQUANT"/"ALERTE"/"INFO" ci-dessous sont des niveaux de
+sévérité affichés dans le rapport, pas des mécanismes d'arrêt — même
+philosophie que `verifier_coherence()` déjà en place).
 
 | Tâche | Fichier |
 |-------|---------|
-| `ohada_reader.py` : lecture découplée → `PosteComptable` | `src/easyohada/infrastructure/ohada_reader.py` |
-| `controles.py` : ARI-01 (bilan équilibré), ARI-03 (résultat CR = bilan), vérif numéros de note col H | `src/easyohada/domain/controles.py` |
-| Rapport de contrôle affiché avant enregistrement (alertes bloquantes + avertissements) | IHM |
+| `ohada_reader.py` : lecture découplée → `PosteComptable` | `src/easyohada/infrastructure/ohada_reader.py` ✅ fait |
+| `controles.py` : catalogue de 6 contrôles (détail ci-dessous) | `src/easyohada/domain/controles.py` |
+| Rapport de contrôle affiché avant enregistrement (alertes + avertissements) | IHM |
+
+**Catalogue des 6 contrôles** (définitions détaillées :
+`archive/ROADMAP_easyOHADA_v3.md` §5, retenu comme référence le
+2026-08-20) :
+
+| # | Contrôle | Réf. archive | Dépendances |
+|---|----------|---------------|--------------|
+| 1 | Équilibre bilan (Actif net = Passif net) | ARI-01 | `PosteComptable` seul |
+| 2 | Cohérence résultat net (compte de résultat = bilan) | ARI-03/04 | `PosteComptable` seul |
+| 3 | Cohérence trésorerie (TFT ZH = Trésorerie-Actif − Trésorerie-Passif bilan) | ARI-06/07 | `PosteComptable` seul |
+| 4 | NOTE ↔ ligne référente (numéro de note col. H) | COH-06 | Journal d'appariement (méthode/score de `chercher_entry()`, à faire remonter) |
+| 5 | FICHE R4 : cohérence des cases A/N/A avec le contenu réellement écrit dans chaque NOTE | — (précisé le 2026-08-20) | Même journal d'appariement que #4 ; repli en lecture directe pour les notes non câblées dans `NOTES_CONFIG` (3D, 27B : "non vérifiable, mapping non implémenté" ; 3E, 3F/8A, 12, 13, 32, 33, 35 : "hors périmètre automatisation" — narratif ou donnée non comptable, jamais traité comme anomalie) |
+| 6 | Recevabilité DGI (circulaire 0478/MEF/DC/SGM/DGI/DCFR) | REC-01 à REC-10 | `SchemaDGI` + feuille `Referentiels` |
+
+Ordre d'implémentation retenu : 1 → 2 → 3 (arithmétique pure, aucune
+dépendance, reformulation testable de `verifier_coherence()` existant)
+→ plomberie du journal d'appariement → 4 → 5 (réutilise le journal de 4)
+→ 6 (le plus gourmand en infrastructure, indépendant des précédents).
 
 **Critère de sortie Sprint 3** : bilan délibérément déséquilibré → alerte visible avant écriture.
+
+**Dette technique connue** : `easyohada.infrastructure.ohada_reader.normaliser()`
+duplique volontairement `easyOHADA.normaliser()` (8 lignes, sans
+dépendance). Ce n'est pas résorbable sans casser la règle de
+dépendance actée ci-dessus (`easyOHADA.py` importe `src/`, jamais
+l'inverse) : `ohada_reader.py` ne peut pas importer depuis
+`easyOHADA.py` sans import circulaire, puisque `easyOHADA.py` importe
+déjà `ohada_reader` pour `construire_index()`/`detecter_en_tete_ohada()`
+(intégrés en wrapper le 2026-08-20). Acceptée telle quelle ; à
+factoriser dans un futur module neutre (`domain/normalisation.py`) si
+la fonction évolue un jour — hors scope Sprint 3.
 
 ---
 

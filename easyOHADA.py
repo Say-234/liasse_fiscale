@@ -275,6 +275,16 @@ def num(rows, row_i, col_i, default=None):
     except (TypeError, ValueError):
         return default
 
+def _assurer_src_sur_path():
+    """Ajoute src/ à sys.path si besoin (cf. charger_schema_dgi) pour que
+    le package easyohada soit importable même hors installation éditable
+    (ex. exécutable packagé Sprint 4)."""
+    script_dir = Path(__file__).resolve().parent
+    src_dir = script_dir / "src"
+    if str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
+
+
 def detecter_en_tete_ohada(rows_ohada: list, max_scan_rows: int = 20) -> dict:
     """
     Analyse les premières lignes d'une feuille OHADA pour détecter automatiquement :
@@ -285,65 +295,22 @@ def detecter_en_tete_ohada(rows_ohada: list, max_scan_rows: int = 20) -> dict:
     - col_N1    : l'index de la colonne Exercice N-1 (ou None)
 
     Compatible avec les exports Perfecto, Sage, Excel sur mesure.
+
+    Wrapper autour de easyohada.infrastructure.ohada_reader.detecter_en_tete()
+    (Sprint 3) : reconvertit l'EnTeteDetectee typée en dict pour préserver
+    la signature/le comportement historiques de cette fonction.
     """
-    res = {
-        'row_debut': 0,
-        'col_ref': None,
-        'col_lbl': 0,
-        'col_N': 1,
-        'col_N1': None
+    _assurer_src_sur_path()
+    from easyohada.infrastructure.ohada_reader import detecter_en_tete
+
+    d = detecter_en_tete(rows_ohada, max_scan_rows)
+    return {
+        'row_debut': d.row_debut,
+        'col_ref': d.col_ref,
+        'col_lbl': d.col_lbl,
+        'col_N': d.col_N,
+        'col_N1': d.col_N1,
     }
-    if not rows_ohada:
-        return res
-
-    import unicodedata
-    def _strip_accents(txt: str) -> str:
-        return "".join(c for c in unicodedata.normalize('NFD', txt) if unicodedata.category(c) != 'Mn')
-
-    for i in range(min(max_scan_rows, len(rows_ohada))):
-        row_cells = rows_ohada[i]
-        if not row_cells or not isinstance(row_cells, (list, tuple)):
-            continue
-        row_str_list = [_strip_accents(normaliser(cell)) for cell in row_cells]
-        row_str = " ".join(row_str_list)
-
-        # Mots-clés caractéristiques d'une ligne d'en-tête
-        if any(kw in row_str for kw in ("libelle", "intitule", "designation", "ref", "code", "net", "brut", "exercice", "solde", "montant")):
-            col_ref = None
-            col_lbl = None
-            col_N   = None
-            col_N1  = None
-
-            for idx, c in enumerate(row_str_list):
-                if not c:
-                    continue
-                # REF / CODE / POSTE
-                if col_ref is None and any(k == c or c.startswith(k) for k in ("ref", "code", "poste")):
-                    col_ref = idx
-                # LIBELLÉ / INTITULÉ / COMPTE / DÉSIGNATION
-                elif col_lbl is None and any(k in c for k in ("libelle", "intitule", "designation", "compte")):
-                    col_lbl = idx
-                # COLONNE N-1 (détecter N-1 avant N car "n-1" contient "n")
-                elif col_N1 is None and any(k in c for k in ("n-1", "n - 1", "precedent", "ex n-1")):
-                    col_N1 = idx
-                # COLONNE N / NET / SOLDE / MONTANT
-                elif col_N is None and (any(k in c for k in ("net", "exercice n", "montant n", "solde n", "montant")) or c == "n"):
-                    col_N = idx
-
-            if col_lbl is not None or col_N is not None:
-                if col_lbl is None:
-                    col_lbl = 1 if col_ref == 0 else 0
-                if col_N is None:
-                    col_N = col_lbl + 1
-
-                res['row_debut'] = i + 1  # Données commencent après l'en-tête
-                res['col_ref'] = col_ref
-                res['col_lbl'] = col_lbl
-                res['col_N'] = col_N
-                res['col_N1'] = col_N1
-                return res
-
-    return res
 
 def construire_index(rows_ohada, col_ref=None, col_lbl=None, col_signe=None, col_N=None, col_N1=None, row_debut=None, auto_detect=False):
     """
@@ -351,51 +318,42 @@ def construire_index(rows_ohada, col_ref=None, col_lbl=None, col_signe=None, col
     - idx_ref  : {REF_normalisé: entry}
     - idx_lbl  : {libellé_normalisé: entry}
 
-    entry = {'ref', 'lbl', 'signe', 'N', 'N1', 'extras': {}}
+    entry se comporte comme l'ancien dict {'ref', 'lbl', 'signe', 'N', 'N1'}
+    (accès entry['N'], entry['lbl']...) mais est désormais un PosteComptable
+    (cf. easyohada.infrastructure.ohada_reader) — chercher_entry() et les
+    mapper_*() n'ont pas besoin de changer.
 
     Si auto_detect est True ou si des paramètres essentiels sont None,
-    fait appel à detecter_en_tete_ohada pour déterminer la structure.
+    fait appel à detecter_en_tete (repli identique à avant).
+
+    Wrapper autour de easyohada.infrastructure.ohada_reader.lire_postes()
+    / indexer_par_ref() / indexer_par_libelle() (Sprint 3).
     """
-    if auto_detect or row_debut is None or col_lbl is None or col_N is None:
-        detection = detecter_en_tete_ohada(rows_ohada)
-        if row_debut is None:
-            row_debut = detection['row_debut']
-        if col_ref is None and detection['col_ref'] is not None:
-            col_ref = detection['col_ref']
-        if col_lbl is None:
-            col_lbl = detection['col_lbl']
-        if col_N is None:
-            col_N = detection['col_N']
-        if col_N1 is None and detection['col_N1'] is not None:
-            col_N1 = detection['col_N1']
+    _assurer_src_sur_path()
+    from easyohada.infrastructure.ohada_reader import (
+        indexer_par_libelle,
+        indexer_par_ref,
+        lire_postes,
+    )
 
-    idx_ref = {}
-    idx_lbl = {}
-    for i, row in enumerate(rows_ohada):
-        if i < row_debut:
-            continue
-        ref   = normaliser(val(rows_ohada, i, col_ref)) if col_ref is not None else ''
-        lbl   = normaliser(val(rows_ohada, i, col_lbl))
-        signe = str(val(rows_ohada, i, col_signe) or '').strip() if col_signe is not None else ''
-        n_val = val(rows_ohada, i, col_N) if col_N is not None else None
-        n1_val= val(rows_ohada, i, col_N1) if col_N1 is not None else None
+    col_valeurs = {}
+    if col_N is not None:
+        col_valeurs['N'] = col_N
+    if col_N1 is not None:
+        col_valeurs['N1'] = col_N1
 
-        if not ref and not lbl:
-            continue
+    postes = lire_postes(
+        rows_ohada,
+        feuille="",
+        col_ref=col_ref,
+        col_lbl=col_lbl,
+        col_signe=col_signe,
+        col_valeurs=col_valeurs or None,
+        row_debut=row_debut,
+        auto_detect=auto_detect,
+    )
 
-        entry = {
-            'ref':   ref,
-            'lbl':   lbl,
-            'signe': signe,
-            'N':     n_val,
-            'N1':    n1_val,
-        }
-        if ref and ref not in ('0', '-', 'ref'):
-            idx_ref[ref] = entry
-        if lbl and len(lbl) > 2:
-            idx_lbl[lbl] = entry
-
-    return idx_ref, idx_lbl
+    return indexer_par_ref(postes), indexer_par_libelle(postes)
 
 def chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil=0.72):
     """
