@@ -1,0 +1,220 @@
+"""
+Contrôles de cohérence comptable — Sprint 3 (PLAN_PRODUCTION.md).
+
+Fonctions PURES : chacune prend des `PosteComptable` déjà extraits (via
+`easyohada.infrastructure.ohada_reader`) et retourne une liste de
+`ResultatControle`, jamais d'exception métier, jamais d'écriture.
+
+IMPORTANT — ces contrôles ne sont PAS câblés dans run_import() à ce
+stade, et quand ils le seront, ce sera en lecture seule et strictement
+informatif : `severite` est un LABEL affiché dans un rapport d'audit
+interne consultable séparément (BLOQUANT/ALERTE/INFO, repris du
+catalogue archive/ROADMAP_easyOHADA_v3.md §5), jamais un mécanisme qui
+interrompt l'import — même philosophie que `verifier_coherence()` déjà
+en place dans easyOHADA.py (informatif, jamais bloquant).
+
+Dépendance assumée : ce module importe `PosteComptable` depuis
+`infrastructure/ohada_reader.py`. La règle "domain sans aucun import
+externe" ne vient que du plan v3 archivé (réécriture complète,
+abandonnée) — PLAN_PRODUCTION.md a explicitement choisi l'extraction
+progressive, pas cette isolation stricte à ce stade.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from easyohada.infrastructure.ohada_reader import PosteComptable
+
+TOLERANCE_DEFAUT = 2.0
+
+
+@dataclass(frozen=True)
+class SourceValeur:
+    """Traçabilité d'une valeur comparée par un contrôle — d'où elle
+    vient, pour que le rapport d'audit puisse pointer vers la ligne
+    source exacte."""
+    feuille: str
+    ligne: int
+    ref: str | None
+    libelle: str
+    valeur: float | None
+
+
+@dataclass(frozen=True)
+class ResultatControle:
+    id: str                          # ex "ARI-01"
+    libelle: str                     # ex "Équilibre du bilan"
+    severite: str                    # "BLOQUANT" | "ALERTE" | "INFO" — label informatif uniquement
+    statut: str                      # "OK" | "ANOMALIE"
+    ecart: float                     # abs(a - b), toujours >= 0
+    tolerance: float
+    sources: tuple[SourceValeur, ...]
+    message: str
+
+
+def _comparer(a: float | None, b: float | None, tolerance: float) -> tuple[bool, float]:
+    """(dans_tolerance, ecart). None est traité comme 0 (case non
+    renseignée = valeur nulle en comptabilité OHADA — même convention
+    que le reste du projet, cf. B4 "zéro confondu avec vide").
+
+    Comparaison stricte (`<`), pas `<=` : reprend exactement la
+    convention déjà en place dans easyOHADA.verifier_coherence()
+    (`abs(actif - passif) < 2`) — un écart égal à la tolérance est déjà
+    hors tolérance."""
+    ecart = abs((a or 0) - (b or 0))
+    return ecart < tolerance, ecart
+
+
+def _source(poste: PosteComptable, colonne: str) -> SourceValeur:
+    return SourceValeur(
+        feuille=poste.feuille,
+        ligne=poste.ligne,
+        ref=poste.ref,
+        libelle=poste.libelle_brut or poste.libelle,
+        valeur=poste.valeurs.get(colonne),
+    )
+
+
+def controler_equilibre_bilan(
+    actif_total: PosteComptable,
+    passif_total: PosteComptable,
+    *,
+    colonne: str = "N",
+    tolerance: float = TOLERANCE_DEFAUT,
+) -> list[ResultatControle]:
+    """ARI-01 — Actif total net == Passif total net (BILAN, réf 'bz'/'dz')."""
+    a = actif_total.valeurs.get(colonne)
+    p = passif_total.valeurs.get(colonne)
+    ok, ecart = _comparer(a, p, tolerance)
+
+    message = (
+        f"Bilan équilibré : Actif net = {a or 0:,.0f}, Passif net = {p or 0:,.0f}."
+        if ok else
+        f"Bilan déséquilibré : Actif net = {a or 0:,.0f}, Passif net = {p or 0:,.0f}, "
+        f"écart = {ecart:,.0f}."
+    )
+    return [ResultatControle(
+        id="ARI-01",
+        libelle="Équilibre du bilan",
+        severite="BLOQUANT",
+        statut="OK" if ok else "ANOMALIE",
+        ecart=ecart,
+        tolerance=tolerance,
+        sources=(_source(actif_total, colonne), _source(passif_total, colonne)),
+        message=message,
+    )]
+
+
+def controler_coherence_resultat_net(
+    resultat_net_cr: PosteComptable,
+    resultat_net_bilan: PosteComptable,
+    *,
+    colonne: str = "N",
+    tolerance: float = TOLERANCE_DEFAUT,
+) -> list[ResultatControle]:
+    """ARI-03/04 — Résultat net du compte de résultat (RESULTAT, réf 'xi')
+    == Résultat net reporté au bilan (BILAN, réf 'cj')."""
+    rc = resultat_net_cr.valeurs.get(colonne)
+    rb = resultat_net_bilan.valeurs.get(colonne)
+    ok, ecart = _comparer(rc, rb, tolerance)
+
+    message = (
+        f"Résultat net cohérent : Compte de résultat = {rc or 0:,.0f}, Bilan = {rb or 0:,.0f}."
+        if ok else
+        f"Résultat net incohérent : Compte de résultat = {rc or 0:,.0f}, Bilan = {rb or 0:,.0f}, "
+        f"écart = {ecart:,.0f}."
+    )
+    return [ResultatControle(
+        id="ARI-03",
+        libelle="Cohérence du résultat net (compte de résultat = bilan)",
+        severite="BLOQUANT",
+        statut="OK" if ok else "ANOMALIE",
+        ecart=ecart,
+        tolerance=tolerance,
+        sources=(_source(resultat_net_cr, colonne), _source(resultat_net_bilan, colonne)),
+        message=message,
+    )]
+
+
+def controler_variation_tresorerie(
+    variation: PosteComptable,
+    cloture: PosteComptable,
+    ouverture: PosteComptable,
+    *,
+    colonne: str = "N",
+    tolerance: float = TOLERANCE_DEFAUT,
+) -> list[ResultatControle]:
+    """ARI-06 — Variation de trésorerie (TFT, réf 'zg') == Trésorerie
+    nette de clôture (TFT, réf 'zh') − Trésorerie nette d'ouverture
+    (TFT, réf 'za').
+
+    Formule vérifiée empiriquement sur samples/OHADAr HF 2025.xlsx (pas
+    la formulation littérale de l'archive ROADMAP v3, qui nommait ZH
+    "variation" alors qu'il s'agit du solde de clôture dans le template
+    réel — voir PLAN_PRODUCTION.md)."""
+    var = variation.valeurs.get(colonne)
+    clo = cloture.valeurs.get(colonne)
+    ouv = ouverture.valeurs.get(colonne)
+    attendu = (clo or 0) - (ouv or 0)
+    ok, ecart = _comparer(var, attendu, tolerance)
+
+    message = (
+        f"Variation de trésorerie cohérente : {var or 0:,.0f} "
+        f"(clôture {clo or 0:,.0f} - ouverture {ouv or 0:,.0f})."
+        if ok else
+        f"Variation de trésorerie incohérente : déclarée = {var or 0:,.0f}, "
+        f"calculée (clôture - ouverture) = {attendu:,.0f}, écart = {ecart:,.0f}."
+    )
+    return [ResultatControle(
+        id="ARI-06",
+        libelle="Cohérence de la variation de trésorerie (TFT)",
+        severite="BLOQUANT",
+        statut="OK" if ok else "ANOMALIE",
+        ecart=ecart,
+        tolerance=tolerance,
+        sources=(_source(variation, colonne), _source(cloture, colonne), _source(ouverture, colonne)),
+        message=message,
+    )]
+
+
+def controler_tresorerie_vs_bilan(
+    cloture_tft: PosteComptable,
+    tresorerie_actif_bilan: PosteComptable,
+    tresorerie_passif_bilan: PosteComptable,
+    *,
+    colonne: str = "N",
+    tolerance: float = TOLERANCE_DEFAUT,
+) -> list[ResultatControle]:
+    """ARI-07 — Trésorerie nette de clôture (TFT, réf 'zh') == Trésorerie
+    actif (BILAN, réf 'bt') − Trésorerie passif (BILAN, réf 'dt').
+
+    Vérifié empiriquement (6 625 578 = 6 625 578 - 0) ; correspond à la
+    ligne "CONTRÔLE : TRESORERIE NETTE" déjà présente en NOTE 34 du
+    fichier source réel."""
+    zh = cloture_tft.valeurs.get(colonne)
+    act = tresorerie_actif_bilan.valeurs.get(colonne)
+    pas = tresorerie_passif_bilan.valeurs.get(colonne)
+    attendu = (act or 0) - (pas or 0)
+    ok, ecart = _comparer(zh, attendu, tolerance)
+
+    message = (
+        f"Trésorerie nette cohérente avec le bilan : TFT = {zh or 0:,.0f} "
+        f"(actif {act or 0:,.0f} - passif {pas or 0:,.0f})."
+        if ok else
+        f"Trésorerie nette incohérente avec le bilan : TFT = {zh or 0:,.0f}, "
+        f"bilan (actif - passif) = {attendu:,.0f}, écart = {ecart:,.0f}."
+    )
+    return [ResultatControle(
+        id="ARI-07",
+        libelle="Cohérence trésorerie TFT vs bilan",
+        severite="BLOQUANT",
+        statut="OK" if ok else "ANOMALIE",
+        ecart=ecart,
+        tolerance=tolerance,
+        sources=(
+            _source(cloture_tft, colonne),
+            _source(tresorerie_actif_bilan, colonne),
+            _source(tresorerie_passif_bilan, colonne),
+        ),
+        message=message,
+    )]
