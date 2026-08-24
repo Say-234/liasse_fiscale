@@ -41,6 +41,31 @@ class SourceValeur:
 
 
 @dataclass(frozen=True)
+class Appariement:
+    """Journal d'appariement (Sprint 3 Phase 2) : un enregistrement par
+    ligne DGI appariée avec succès pendant l'import (chercher_entry(),
+    easyOHADA.py). Produit pendant le mapping, consommé par le futur
+    contrôle NOTE ↔ ligne référente (Phase 3) — jamais recalculé
+    indépendamment, pour ne pas dupliquer la logique de correspondance
+    ni risquer un faux rapprochement (deux libellés différents au-dessus
+    du seuil flou par coïncidence).
+
+    `methode` distingue la fiabilité du rapprochement : 'ref' et 'exact'
+    sont un signal fort (un écart détecté dessus est presque certainement
+    une vraie erreur de saisie) ; 'fuzzy' est à traiter avec prudence,
+    d'autant plus que `score` est proche du seuil (0.72)."""
+    feuille_dgi: str
+    ligne_dgi: int
+    ref_dgi: str | None
+    libelle_dgi: str
+    methode: str                     # 'ref' | 'exact' | 'fuzzy'
+    score: float | None              # ratio SequenceMatcher si methode='fuzzy', sinon None
+    libelle_source_ohada: str
+    valeur_N: float | None
+    valeur_N1: float | None
+
+
+@dataclass(frozen=True)
 class ResultatControle:
     id: str                          # ex "ARI-01"
     libelle: str                     # ex "Équilibre du bilan"

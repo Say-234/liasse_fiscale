@@ -28,7 +28,7 @@ easyOHADA — Application desktop pour l'automatisation de la liasse fiscale DGI
 import sys, os, shutil, json, re, threading, hashlib
 import datetime as dt
 from pathlib import Path
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
@@ -359,19 +359,50 @@ def chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil=0.72):
     """
     Cherche une entrée OHADA pour une ligne DGI.
     Priorité : REF exact > libellé exact > fuzzy libellé.
+
+    Retourne (entry, methode, score). `score` est None sauf si
+    methode='fuzzy', auquel cas c'est le ratio SequenceMatcher entre
+    lbl_dgi et le libellé retenu — extrait du résultat déjà produit par
+    get_close_matches (pas une seconde recherche), pour que les
+    contrôles de cohérence (NOTE ↔ ligne référente, Sprint 3) puissent
+    distinguer un écart détecté sur un appariement exact/ref (signal
+    fort) d'un écart détecté sur un appariement flou proche du seuil
+    (signal à traiter avec prudence).
     """
     # 1. REF exact
     if ref_dgi and ref_dgi in idx_ref:
-        return idx_ref[ref_dgi], 'ref'
+        return idx_ref[ref_dgi], 'ref', None
     # 2. Libellé exact
     if lbl_dgi and lbl_dgi in idx_lbl:
-        return idx_lbl[lbl_dgi], 'exact'
+        return idx_lbl[lbl_dgi], 'exact', None
     # 3. Fuzzy libellé
     if lbl_dgi and len(lbl_dgi) > 3:
         matches = get_close_matches(lbl_dgi, idx_lbl.keys(), n=1, cutoff=seuil)
         if matches:
-            return idx_lbl[matches[0]], 'fuzzy'
-    return None, None
+            score = SequenceMatcher(None, lbl_dgi, matches[0]).ratio()
+            return idx_lbl[matches[0]], 'fuzzy', score
+    return None, None, None
+
+
+def _appariement_depuis_match(feuille_dgi, ligne_dgi, ref_dgi, lbl_dgi, methode, score, entry):
+    """Construit un Appariement (journal d'appariement, Sprint 3) à partir
+    du résultat d'un chercher_entry() réussi. Import paresseux (comme
+    charger_schema_dgi) pour ne pas alourdir le démarrage si le journal
+    n'est jamais utilisé."""
+    _assurer_src_sur_path()
+    from easyohada.domain.controles import Appariement
+
+    return Appariement(
+        feuille_dgi=feuille_dgi,
+        ligne_dgi=ligne_dgi,
+        ref_dgi=ref_dgi or None,
+        libelle_dgi=lbl_dgi,
+        methode=methode,
+        score=score,
+        libelle_source_ohada=entry['lbl'],
+        valeur_N=entry['N'],
+        valeur_N1=entry['N1'],
+    )
 
 # ─────────────────────────────────────────────────────────────────────────────
 # MOTEUR GENERIQUE DE COPIE (feuilles simples)
@@ -380,7 +411,8 @@ def chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil=0.72):
 def copier_feuille_generique(rows_ohada, ws_dgi_com,
                               o_col_ref, o_col_lbl, o_col_signe, o_col_N, o_col_N1, o_row_debut,
                               d_col_ref, d_col_lbl, d_col_signe, d_col_N, d_col_N1, d_row_debut,
-                              log_fn, nom_feuille, seuil=0.72, max_row=None):
+                              log_fn, nom_feuille, seuil=0.72, max_row=None,
+                              journal_appariement=None):
     """
     Moteur générique : lit les lignes DGI, cherche dans OHADA, écrit les valeurs.
     Gère le signe via colonne dédiée DGI (d_col_signe) ET préfixe libellé DGI.
@@ -388,6 +420,12 @@ def copier_feuille_generique(rows_ohada, ws_dgi_com,
     max_row : si fourni et > 0, borne la boucle à cette ligne (dérivé du schéma
               LOT-1 pour éviter le bug B1 du UsedRange pollué). Sinon repli sur
               ws_dgi_com.UsedRange.Rows.Count (comportement d'origine préservé).
+
+    journal_appariement : si fourni (liste), chaque ligne appariée avec
+    succès y ajoute un Appariement (méthode/score de correspondance) —
+    matière pour le futur contrôle NOTE ↔ ligne référente (Sprint 3
+    Phase 3). Optionnel, défaut None : comportement strictement
+    identique à avant si non fourni.
     """
     idx_ref, idx_lbl = construire_index(
         rows_ohada, o_col_ref, o_col_lbl, o_col_signe, o_col_N, o_col_N1, o_row_debut
@@ -415,7 +453,7 @@ def copier_feuille_generique(rows_ohada, ws_dgi_com,
         # Signe depuis préfixe libellé DGI
         signe_dgi_lbl = lire_signe_libelle_dgi(str(lbl_dgi_raw or ''))
 
-        entry, methode = chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil)
+        entry, methode, score = chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil)
 
         if entry:
             if d_col_N is not None:
@@ -425,6 +463,10 @@ def copier_feuille_generique(rows_ohada, ws_dgi_com,
                 v_N1 = appliquer_signe(entry['N1'], entry['signe'], signe_dgi_col, signe_dgi_lbl)
                 ecrire_cellule(ws_dgi_com, d_r, d_col_N1 + 1, v_N1, log_fn=log_fn)
             nb_ok += 1
+            if journal_appariement is not None:
+                journal_appariement.append(_appariement_depuis_match(
+                    nom_feuille, d_r, ref_dgi, lbl_dgi, methode, score, entry,
+                ))
         else:
             nb_miss += 1
 
@@ -444,7 +486,7 @@ SIGNES_RESULTAT = {
     "TN":"+","TO":"+","RO":"-","RP":"-","RQ":"-","RS":"-"
 }
 
-def mapper_resultat(ohada: dict, wb_dgi_com, log_fn):
+def mapper_resultat(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
     log_fn("  → RESULTAT")
     rows_o = ohada.get("RESULTAT", [])
     ws_d = get_sheet(wb_dgi_com, "RESULTAT")
@@ -475,7 +517,7 @@ def mapper_resultat(ohada: dict, wb_dgi_com, log_fn):
         # Signe depuis le référentiel (plus fiable que colonne car toujours présent)
         signe_ref = SIGNES_RESULTAT.get(ref_dgi.upper(), '')
 
-        entry, _ = chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl)
+        entry, methode, score = chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl)
 
         if entry:
             signe_ohada = entry['signe']
@@ -488,6 +530,10 @@ def mapper_resultat(ohada: dict, wb_dgi_com, log_fn):
             ecrire_cellule(ws_d, d_r, 9, v_N, log_fn=log_fn)
             ecrire_cellule(ws_d, d_r, 10, v_N1, log_fn=log_fn)
             nb_ok += 1
+            if journal_appariement is not None:
+                journal_appariement.append(_appariement_depuis_match(
+                    "RESULTAT", d_r, ref_dgi, lbl_dgi, methode, score, entry,
+                ))
         else:
             nb_miss += 1
 
@@ -509,7 +555,7 @@ SIGNES_TFT = {
 TOTAUX_TFT = {"ZA","ZB","ZC","ZD","ZE","ZF","ZG","ZH"}
 LIGNE_BF_DGI = 17  # formule FB+FC+FD+FE — ne pas écraser
 
-def mapper_tft(ohada: dict, wb_dgi_com, log_fn):
+def mapper_tft(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
     log_fn("  → TFT")
     rows_o = ohada.get("TFT", [])
     ws_d = get_sheet(wb_dgi_com, "TFT")
@@ -541,13 +587,17 @@ def mapper_tft(ohada: dict, wb_dgi_com, log_fn):
             continue
 
         signe_final = SIGNES_TFT.get(ref_dgi.upper(), '')
-        entry, _ = chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl)
+        entry, methode, score = chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl)
 
         if entry:
             v_N  = appliquer_signe(entry['N'],  '', signe_final, '')
             v_N1 = appliquer_signe(entry['N1'], '', signe_final, '')
             ecrire_cellule(ws_d, d_r, 9, v_N, log_fn=log_fn)
             ecrire_cellule(ws_d, d_r, 10, v_N1, log_fn=log_fn)
+            if journal_appariement is not None:
+                journal_appariement.append(_appariement_depuis_match(
+                    "TFT", d_r, ref_dgi, lbl_dgi, methode, score, entry,
+                ))
             nb_ok += 1
         else:
             nb_miss += 1
@@ -676,7 +726,7 @@ def mapper_note34(ohada: dict, wb_dgi_com, log_fn):
 # BILAN
 # ─────────────────────────────────────────────────────────────────────────────
 
-def mapper_bilan(ohada: dict, wb_dgi_com, log_fn):
+def mapper_bilan(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
     log_fn("  → BILAN")
     rows_o = ohada.get("BILAN", [])
     ws_d = get_sheet(wb_dgi_com, "BILAN")
@@ -699,7 +749,7 @@ def mapper_bilan(ohada: dict, wb_dgi_com, log_fn):
         # --- ACTIF ---
         ref_a = normaliser(ws_d.Cells(d_r, 1).Value)
         lbl_a = normaliser(ws_d.Cells(d_r, 2).Value)
-        entry_a, _ = chercher_entry(ref_a, lbl_a, idx_ref_a, idx_lbl_a)
+        entry_a, methode_a, score_a = chercher_entry(ref_a, lbl_a, idx_ref_a, idx_lbl_a)
         if entry_a:
             # BRUT et AMORT depuis l'index actif OHADA (cols 3 et 4)
             o_r = next((i for i, r in enumerate(rows_o)
@@ -712,15 +762,23 @@ def mapper_bilan(ohada: dict, wb_dgi_com, log_fn):
             ecrire_cellule(ws_d, d_r, 8, entry_a['N'], log_fn=log_fn)
             ecrire_cellule(ws_d, d_r, 9, entry_a['N1'], log_fn=log_fn)
             nb_ok += 1
+            if journal_appariement is not None:
+                journal_appariement.append(_appariement_depuis_match(
+                    "BILAN", d_r, ref_a, lbl_a, methode_a, score_a, entry_a,
+                ))
 
         # --- PASSIF ---
         ref_p = normaliser(ws_d.Cells(d_r, 10).Value)
         lbl_p = normaliser(ws_d.Cells(d_r, 11).Value)
-        entry_p, _ = chercher_entry(ref_p, lbl_p, idx_ref_p, idx_lbl_p)
+        entry_p, methode_p, score_p = chercher_entry(ref_p, lbl_p, idx_ref_p, idx_lbl_p)
         if entry_p:
             ecrire_cellule(ws_d, d_r, 13, entry_p['N'], log_fn=log_fn)
             ecrire_cellule(ws_d, d_r, 14, entry_p['N1'], log_fn=log_fn)
             nb_ok += 1
+            if journal_appariement is not None:
+                journal_appariement.append(_appariement_depuis_match(
+                    "BILAN", d_r, ref_p, lbl_p, methode_p, score_p, entry_p,
+                ))
 
     log_fn(f"    ✅ BILAN : {nb_ok} entrées copiées")
 
@@ -805,7 +863,7 @@ def mapper_note8a_vide(wb_dgi_com, log_fn):
     log_fn("  → NOTE 8A : ignorée (laissée vide pour conformité DGI)")
 
 
-def mapper_toutes_notes(ohada: dict, wb_dgi_com, log_fn):
+def mapper_toutes_notes(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
     """
     Parcourt NOTES_CONFIG.
     Format de chaque tuple (10 valeurs) :
@@ -846,6 +904,7 @@ def mapper_toutes_notes(ohada: dict, wb_dgi_com, log_fn):
             d_col_ref=None, d_col_lbl=d_col_lbl, d_col_signe=None,
             d_col_N=d_col_N, d_col_N1=d_col_N1, d_row_debut=d_row_debut,
             log_fn=log_fn, nom_feuille=nom_d, max_row=max_row,
+            journal_appariement=journal_appariement,
         )
 
 
@@ -1329,14 +1388,19 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
 
         # 5. Données financières
         _progress(2, "Données financières")
+        # Journal d'appariement (Sprint 3 Phase 2) : matière pour le futur
+        # contrôle NOTE ↔ ligne référente (controles.py). Local à cet
+        # appel pour l'instant — pas encore retourné ni consommé, le
+        # branchement jusqu'au rapport d'audit est une étape ultérieure.
+        journal_appariement = []
         if faire_financier:
             log_fn("\n── Données financières ──────")
-            mapper_bilan(ohada, wb, log_fn)
-            mapper_resultat(ohada, wb, log_fn)
-            mapper_tft(ohada, wb, log_fn)
+            mapper_bilan(ohada, wb, log_fn, journal_appariement=journal_appariement)
+            mapper_resultat(ohada, wb, log_fn, journal_appariement=journal_appariement)
+            mapper_tft(ohada, wb, log_fn, journal_appariement=journal_appariement)
             mapper_note34(ohada, wb, log_fn)
             mapper_note2(wb, log_fn)
-            mapper_toutes_notes(ohada, wb, log_fn)
+            mapper_toutes_notes(ohada, wb, log_fn, journal_appariement=journal_appariement)
 
         # 6. Vérifications — résultats toujours informatifs (log), jamais bloquants
         _progress(3, "Vérifications")
