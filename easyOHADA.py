@@ -384,7 +384,21 @@ def chercher_entry(ref_dgi, lbl_dgi, idx_ref, idx_lbl, seuil=0.72):
     return None, None, None
 
 
-def _appariement_depuis_match(feuille_dgi, ligne_dgi, ref_dgi, lbl_dgi, methode, score, entry):
+def _normaliser_note_ref(valeur_brute) -> str | None:
+    """Normalise la valeur brute de la colonne 'NOTE' du template DGI
+    (BILAN/RESULTAT/TFT) en chaîne exploitable. Gère le cas où
+    openpyxl/COM renvoie un float entier (ex 21.0) qui casserait sinon
+    la correspondance de nom de feuille ('NOTE 21.0' au lieu de
+    'NOTE 21')."""
+    if valeur_brute is None:
+        return None
+    if isinstance(valeur_brute, float) and valeur_brute.is_integer():
+        valeur_brute = int(valeur_brute)
+    s = str(valeur_brute).strip()
+    return s or None
+
+
+def _appariement_depuis_match(feuille_dgi, ligne_dgi, ref_dgi, lbl_dgi, methode, score, entry, note_ref=None):
     """Construit un Appariement (journal d'appariement, Sprint 3) à partir
     du résultat d'un chercher_entry() réussi. Import paresseux (comme
     charger_schema_dgi) pour ne pas alourdir le démarrage si le journal
@@ -402,6 +416,7 @@ def _appariement_depuis_match(feuille_dgi, ligne_dgi, ref_dgi, lbl_dgi, methode,
         libelle_source_ohada=entry['lbl'],
         valeur_N=entry['N'],
         valeur_N1=entry['N1'],
+        note_ref=_normaliser_note_ref(note_ref),
     )
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -531,8 +546,10 @@ def mapper_resultat(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
             ecrire_cellule(ws_d, d_r, 10, v_N1, log_fn=log_fn)
             nb_ok += 1
             if journal_appariement is not None:
+                note_ref = ws_d.Cells(d_r, 8).Value  # colonne "NOTE" du template DGI
                 journal_appariement.append(_appariement_depuis_match(
                     "RESULTAT", d_r, ref_dgi, lbl_dgi, methode, score, entry,
+                    note_ref=note_ref,
                 ))
         else:
             nb_miss += 1
@@ -595,8 +612,10 @@ def mapper_tft(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
             ecrire_cellule(ws_d, d_r, 9, v_N, log_fn=log_fn)
             ecrire_cellule(ws_d, d_r, 10, v_N1, log_fn=log_fn)
             if journal_appariement is not None:
+                note_ref = ws_d.Cells(d_r, 8).Value  # colonne "NOTE" du template DGI
                 journal_appariement.append(_appariement_depuis_match(
                     "TFT", d_r, ref_dgi, lbl_dgi, methode, score, entry,
+                    note_ref=note_ref,
                 ))
             nb_ok += 1
         else:
@@ -763,8 +782,10 @@ def mapper_bilan(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
             ecrire_cellule(ws_d, d_r, 9, entry_a['N1'], log_fn=log_fn)
             nb_ok += 1
             if journal_appariement is not None:
+                note_a = ws_d.Cells(d_r, 5).Value  # colonne "NOTE" actif du template DGI
                 journal_appariement.append(_appariement_depuis_match(
                     "BILAN", d_r, ref_a, lbl_a, methode_a, score_a, entry_a,
+                    note_ref=note_a,
                 ))
 
         # --- PASSIF ---
@@ -776,8 +797,10 @@ def mapper_bilan(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
             ecrire_cellule(ws_d, d_r, 14, entry_p['N1'], log_fn=log_fn)
             nb_ok += 1
             if journal_appariement is not None:
+                note_p = ws_d.Cells(d_r, 12).Value  # colonne "NOTE" passif du template DGI
                 journal_appariement.append(_appariement_depuis_match(
                     "BILAN", d_r, ref_p, lbl_p, methode_p, score_p, entry_p,
+                    note_ref=note_p,
                 ))
 
     log_fn(f"    ✅ BILAN : {nb_ok} entrées copiées")

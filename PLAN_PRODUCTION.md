@@ -173,7 +173,7 @@ philosophie que `verifier_coherence()` déjà en place).
 | 1 | Équilibre bilan (Actif net = Passif net) | ARI-01 | `PosteComptable` seul |
 | 2 | Cohérence résultat net (compte de résultat = bilan) | ARI-03/04 | `PosteComptable` seul |
 | 3 | Cohérence trésorerie (TFT ZH = Trésorerie-Actif − Trésorerie-Passif bilan) | ARI-06/07 | `PosteComptable` seul |
-| 4 | NOTE ↔ ligne référente (numéro de note col. H) | COH-06 | Journal d'appariement (méthode/score de `chercher_entry()`, à faire remonter) |
+| 4 | NOTE ↔ ligne référente (numéro de note col. H) — ✅ fait le 2026-08-24 | COH-06 | Journal d'appariement (`note_ref` ajouté en Phase 2 le 2026-08-24) |
 | 5 | FICHE R4 : cohérence des cases A/N/A avec le contenu réellement écrit dans chaque NOTE | — (précisé le 2026-08-20) | Même journal d'appariement que #4 ; repli en lecture directe pour les notes non câblées dans `NOTES_CONFIG` (3D, 27B : "non vérifiable, mapping non implémenté" ; 3E, 3F/8A, 12, 13, 32, 33, 35 : "hors périmètre automatisation" — narratif ou donnée non comptable, jamais traité comme anomalie) |
 | 6 | Recevabilité DGI (circulaire 0478/MEF/DC/SGM/DGI/DCFR) | REC-01 à REC-10 | `SchemaDGI` + feuille `Referentiels` |
 
@@ -181,6 +181,21 @@ Ordre d'implémentation retenu : 1 → 2 → 3 (arithmétique pure, aucune
 dépendance, reformulation testable de `verifier_coherence()` existant)
 → plomberie du journal d'appariement → 4 → 5 (réutilise le journal de 4)
 → 6 (le plus gourmand en infrastructure, indépendant des précédents).
+
+**Limite connue du contrôle #4 (COH-06)** : quand une ligne BILAN/RESULTAT/TFT
+référence **plusieurs notes à la fois** dans la colonne "NOTE" du template DGI
+(ex. `"3C&28"`, séparateurs `&`/`,`/`/`/`+`), le contrôle renvoie
+`NON_VERIFIABLE` plutôt que de choisir une règle. Raison, établie
+empiriquement le 2026-08-24 sur les deux seules occurrences du fichier réel
+(RL et RN, RESULTAT, toutes deux `"3C&28"`) : sur ces deux lignes, l'une des
+notes référencées (NOTE 28) est entièrement nulle, ce qui rend les
+hypothèses "l'une ou l'autre note" et "la somme des deux notes"
+**numériquement indiscernables** (22 751 = 22 751 + 0 dans les deux cas).
+Impossible de trancher sans risquer de coder une règle non fondée sur une
+observation réelle. Si un futur fichier fournit un cas où les deux notes
+référencées ont des totaux non nuls simultanément, revérifier avec la même
+rigueur (les trois hypothèses génèrent alors des valeurs différentes,
+tranchables) avant d'étendre le contrôle.
 
 **Critère de sortie Sprint 3** : bilan délibérément déséquilibré → alerte visible avant écriture.
 
