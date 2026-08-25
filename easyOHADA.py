@@ -254,6 +254,164 @@ def lire_cases_fiche_r4(chemin: str) -> tuple[dict, set]:
         wb.close()
 
 
+def lire_referentiels(chemin: str):
+    """
+    Lit la feuille "Referentiels" d'un classeur DGI (Sprint 3 Phase 4b —
+    contrôle REC-07, src/easyohada/domain/controles.py) : ligne 1 =
+    TABLEAU (source), ligne 2 = CHAMP, lignes 3+ = valeurs autorisées, une
+    colonne par champ (structure vérifiée le 2026-08-25 sur
+    samples/DGI-Etats-Financiers-BJ.xlsm, 457 lignes).
+
+    Normalise chaque code et chaque nom de champ (normaliser_code /
+    normaliser_nom_champ, controles.py) pour neutraliser le mélange de
+    types str/int constaté dans les colonnes réelles (ex champ ZX :
+    '00'..'09' en chaînes avec zéro initial, 10..19 en entiers) et les
+    retours à la ligne dans certains noms de champ.
+    """
+    _assurer_src_sur_path()
+    from easyohada.domain.controles import (
+        ReferentielsDGI,
+        normaliser_code,
+        normaliser_nom_champ,
+    )
+
+    wb = load_workbook(chemin, read_only=True, data_only=True)
+    try:
+        if "Referentiels" not in wb.sheetnames:
+            return ReferentielsDGI(codes_par_champ={})
+
+        ws = wb["Referentiels"]
+        codes_par_champ = {}
+        for col in range(1, ws.max_column + 1):
+            champ_brut = ws.cell(row=2, column=col).value
+            if not champ_brut or str(champ_brut).strip().upper() == "CHAMP":
+                continue
+            champ = normaliser_nom_champ(champ_brut)
+            valeurs = set()
+            for r in range(3, ws.max_row + 1):
+                v = ws.cell(row=r, column=col).value
+                if v is not None and str(v).strip() != "":
+                    valeurs.add(normaliser_code(v))
+            if valeurs:
+                codes_par_champ[champ] = frozenset(valeurs)
+        return ReferentielsDGI(codes_par_champ=codes_par_champ)
+    finally:
+        wb.close()
+
+
+def lire_champs_par_libelle(chemin: str, schema, code_tableau: str, cles: dict) -> dict:
+    """
+    Lit des champs précis d'un tableau Fixe du schéma DGI (identifié par
+    `code_tableau`, ex "NO_FR1A") sur un classeur déjà généré, en
+    sélectionnant chaque champ par une sous-chaîne (insensible à la
+    casse) de son `libelle_ligne` — réutilise les coordonnées déjà
+    extraites dans SchemaDGI (LOT-1) plutôt que de recopier des
+    références de cellule en dur (Sprint 3 Phase 4b, contrôles REC-06/07).
+
+    `cles` : {nom_court: sous_chaine_a_chercher_dans_libelle_ligne} — la
+    sous-chaîne doit être choisie SANS accent (comparaison faite en
+    majuscules) pour rester fiable indépendamment de l'encodage.
+
+    Retourne {nom_court: valeur_cellule}. Une clé sans champ correspondant
+    dans le schéma, ou dont la feuille n'existe pas dans le classeur, est
+    absente du résultat (pas d'exception) — à l'appelant de vérifier avec
+    .get().
+    """
+    tableau = next((t for t in schema.tableaux if t.code == code_tableau), None)
+    if tableau is None:
+        return {}
+
+    wb = load_workbook(chemin, read_only=True, data_only=True)
+    try:
+        if tableau.onglet not in wb.sheetnames:
+            return {}
+        ws = wb[tableau.onglet]
+
+        resultat = {}
+        for nom_court, sous_chaine in cles.items():
+            champ = next(
+                (c for c in tableau.champs
+                 if c.cellule_reelle and sous_chaine.upper() in (c.libelle_ligne or "").upper()),
+                None,
+            )
+            if champ is not None:
+                resultat[nom_court] = ws[champ.cellule_reelle].value
+        return resultat
+    finally:
+        wb.close()
+
+
+def lire_taux_remplissage_champs_fixes(chemin: str, schema) -> dict:
+    """
+    Sprint 3 Phase 4b — contrôle REC-10 : pour chaque tableau Fixe du
+    schéma DGI, combien de ses champs ont une valeur non vide dans le
+    classeur généré. {code_tableau: (nb_champs_remplis, nb_champs_total)}.
+
+    Lecture openpyxl directe des `cellule_reelle` du schéma — mêmes
+    coordonnées que celles utilisées pour écrire (LOT-1), jamais de
+    coordonnée en dur ici.
+    """
+    wb = load_workbook(chemin, read_only=True, data_only=True)
+    try:
+        resultat = {}
+        for t in schema.tableaux:
+            if t.type_ != "Fixe" or t.onglet not in wb.sheetnames:
+                continue
+            ws = wb[t.onglet]
+            nb_remplis = nb_total = 0
+            for c in t.champs:
+                if not c.cellule_reelle:
+                    continue
+                nb_total += 1
+                v = ws[c.cellule_reelle].value
+                if v is not None and str(v).strip() != "":
+                    nb_remplis += 1
+            if nb_total:
+                resultat[t.code] = (nb_remplis, nb_total)
+        return resultat
+    finally:
+        wb.close()
+
+
+def lire_pourcentage_total_activite(chemin: str, schema) -> float | None:
+    """
+    Sprint 3 Phase 4b — contrôle REC-08 : lit le pourcentage de la ligne
+    TOTAL du tableau de ventilation d'activité, FICHE R2 (tableau
+    NO_FR2B, de type Variable — la ligne TOTAL suit immédiatement la
+    dernière ligne variable déclarée par le schéma, ex derniere_cellule
+    "AH29" -> TOTAL en ligne 30 ; vérifié le 2026-08-25 sur
+    samples/DGI-Etats-Financiers-HF 2025_VALIDER.xlsm, fixture locale non
+    committée : TOTAL en AH30 = 1.0).
+    """
+    t = next((t for t in schema.tableaux if t.code == "NO_FR2B"), None)
+    if t is None or not t.derniere_cellule:
+        return None
+
+    match = re.search(r'([A-Z]+)(\d+)', t.derniere_cellule)
+    if not match:
+        return None
+
+    col_pct = None
+    for c in t.champs:
+        if c.cellule_reelle and "%" in (c.libelle_ligne or ""):
+            m = re.match(r'([A-Z]+)', c.cellule_reelle)
+            if m:
+                col_pct = m.group(1)
+            break
+    if col_pct is None:
+        return None
+
+    ligne_total = int(match.group(2)) + 1
+
+    wb = load_workbook(chemin, read_only=True, data_only=True)
+    try:
+        if t.onglet not in wb.sheetnames:
+            return None
+        return wb[t.onglet][f"{col_pct}{ligne_total}"].value
+    finally:
+        wb.close()
+
+
 def ecrire_cellule(ws_com, row: int, col: int, valeur, log_fn=print):
     """
     Écrit une valeur dans une cellule COM Excel de la manière la plus neutre possible.

@@ -197,6 +197,86 @@ référencées ont des totaux non nuls simultanément, revérifier avec la même
 rigueur (les trois hypothèses génèrent alors des valeurs différentes,
 tranchables) avant d'étendre le contrôle.
 
+**Phase 4b — Recevabilité DGI (REC-0X), détail (2026-08-25)** : sur les
+10 contrôles du catalogue archive §5.3 (circulaire 0478/MEF/DC/SGM/DGI/DCFR
+— résumé ; la circulaire elle-même n'est pas dans ce dépôt, mais son texte
+intégral pour les conditions générales de recevabilité est reproduit tel
+quel, en texte statique sans formule, dans le classeur DGI lui-même,
+feuille "RECEVABILITE", vérifié le 2026-08-25), **5 sont implémentés**
+(`src/easyohada/domain/controles.py`) :
+
+| REC | Contrôle | Donnée source |
+|---|---|---|
+| REC-02 | Feuilles obligatoires présentes (BILAN/RESULTAT/TFT/FICHE R1-R4) | `wb.sheetnames` |
+| REC-06 | Date de signature dans le délai légal de dépôt | FICHE R1 (ZB, ZV), schéma `NO_FR1A` |
+| REC-07 | Codes saisis (forme juridique, régime fiscal, pays, activité...) présents dans la nomenclature Referentiels | feuille `Referentiels`, schémas `NO_FR2A`/`NO_FR2B` |
+| REC-08 | Ventilation d'activité (FICHE R2) : total = 100% | schéma `NO_FR2B` |
+| REC-10 | Taux de remplissage des tableaux Fixe du schéma DGI | `SchemaDGI` (tous tableaux `type_="Fixe"`) |
+
+**5 sont hors périmètre v1** (aucune donnée exploitable dans le classeur
+pour les évaluer sans risquer un faux positif) :
+
+| REC | Raison |
+|---|---|
+| REC-01 (seuil CA selon secteur négoce/artisanat/services) | aucune donnée du classeur ne classe l'entité par secteur |
+| REC-03 (champs requis renseignés) | FICHE R1 L66 : les champs "grisés" sont auto-remplis par e-services à la transmission, pas dans l'Excel — un contrôle naïf "cellule vide = anomalie" produirait des faux positifs systématiques sans distinguer ces champs |
+| REC-04 (attestation jointe) | format IFU vérifiable, mais l'attestation elle-même est une pièce jointe externe au classeur |
+| REC-05 (visa OECCA/CGA) | adhésion à un ordre professionnel externe, non présente dans le classeur |
+| REC-09 (canal eBilan/papier selon taille/région) | classification taille/région de l'entreprise non disponible dans le classeur, sévérité INFO de toute façon dans l'archive |
+
+**Nuances de sévérité — REC-06 et REC-07 ne sont jamais "BLOQUANT"**
+(contrairement à REC-02, REC-08, REC-10, et aux contrôles arithmétiques
+ARI-01 etc. où une vraie anomalie EST bloquante) :
+- **REC-06** (dates) : la date de dépôt légale court jusqu'au 30 avril
+  N+1 pour un exercice clos au 31/12/N (Salim, 2026-08-25). Une date de
+  signature hors de la plage [date d'arrêté, arrêté + 4 mois] est très
+  souvent une omission ou une erreur de saisie d'année — cas observé sur
+  `samples/DGI-Etats-Financiers-HF 2025_VALIDER.xlsm` (fixture locale,
+  gitignorée) : ZV (date de signature) = 30/04/2025 pour un exercice clos
+  le 31/12/2025 (vraisemblablement 30/04/2026 attendu). Jamais un motif
+  réel de rejet DGI en soi → severite plafonnée à "ALERTE".
+- **REC-07** (codes nomenclature) : selon Salim (comptable, 2026-08-25),
+  un code non conforme ou absent ne rend PAS la liasse irrecevable en
+  pratique — seules les données comptables et les informations
+  d'identification essentielles (IFU, activité) comptent réellement pour
+  la recevabilité. Confirmé aussi empiriquement : les champs ZX (forme
+  juridique)/ZY (régime fiscal)/ZZ1 (pays du siège) sont vides même sur
+  le fichier réel HF 2025 déjà validé côté e-services → severite
+  plafonnée à "ALERTE", même en anomalie franche (code présent mais
+  absent du référentiel).
+- **REC-10** (remplissage des tableaux Fixe) : ne renvoie jamais
+  "ANOMALIE" (statut, pas seulement severite) — `ChampDGI` ne porte
+  aucun indicateur "obligatoire" distinct du type Fixe/Variable, un
+  tableau vide n'est donc pas nécessairement une erreur (ex NOTE 8A,
+  intentionnellement vide par décision produit). Purement informatif.
+
+**Dette technique confirmée (Phase 4b)** : PAGE GARDE, FICHE R1, FICHE
+R2, FICHE R3 ne sont écrites par AUCUN mapper — dénomination, IFU,
+adresse, dirigeants, forme juridique, etc. sont saisis à la main à chaque
+import. Salim confirme (2026-08-25) que ces champs existaient déjà dans
+l'ancienne version mono-code : **pas un oubli de conception, à
+réintégrer plus tard**, hors scope Sprint 3.
+
+**Audit complet des feuilles non mappées** (au-delà de FICHE R4, Phase
+4a — toutes les feuilles du template DGI, 2026-08-25) :
+
+| Feuille(s) | Statut | Raison |
+|---|---|---|
+| ACTIF, PASSIF | non écrites, **pas un gap** | vérifié : chaque cellule est une formule `=BILAN!xx` (vue imprimable liée à BILAN) |
+| NOTE 3D, NOTE 27B | non mappées | connue : automatisable, mapping non fait (`NOTES_NON_CABLEES_FICHE_R4`) |
+| NOTE 3E, 8A, 8B, 8C, 12, 13, 32, 33, 35 | non mappées | connue : hors périmètre narratif/nominatif/gestion (`RAISON_HORS_PERIMETRE_FICHE_R4`) |
+| NOTE36 (TABLE DES CODES), NOTE36 Suite (Nomenclature) | non mappées | connue : nomenclature/référentiel, pas une note à cocher |
+| PAGE GARDE, FICHE R1, FICHE R2, FICHE R3 | non mappées | **dette technique confirmée ci-dessus** — existait en mono-code, à réintégrer |
+| RECEVABILITE, COUVERTURE | non mappées, pas un gap | texte statique (reproduction de la circulaire), aucune donnée à écrire |
+| Referentiels | non écrite, pas un gap | feuille de nomenclature en lecture seule, utilisée par REC-07 |
+| Export XML, tableaux, champs fixes, champs variables, export | non mappées, pas un gap | feuilles d'administration internes au template DGI (config du mapping XML pour e-services), hors sujet par nature |
+
+**Limite connue FICHE R3** : le tableau "DIRIGEANTS" et "MEMBRES DU
+CONSEIL D'ADMINISTRATION" acceptent chacun un nombre variable de lignes
+remplies (vérifié sur le fichier réel HF 2025). Aucun contrôle actuel ne
+lit FICHE R3 — mais toute future lecture devra itérer sur un nombre
+variable de lignes, pas supposer une seule ligne.
+
 **Critère de sortie Sprint 3** : bilan délibérément déséquilibré → alerte visible avant écriture.
 
 **Dette technique connue** : `easyohada.infrastructure.ohada_reader.normaliser()`

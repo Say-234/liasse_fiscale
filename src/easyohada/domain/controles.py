@@ -21,6 +21,7 @@ progressive, pas cette isolation stricte à ce stade.
 """
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass
 
 from easyohada.infrastructure.ohada_reader import PosteComptable
@@ -598,4 +599,277 @@ def controler_fiche_r4(
             message=message,
         ))
 
+    return resultats
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# RECEVABILITE DGI (REC-0X) — Sprint 3 Phase 4b. Catalogue source :
+# archive/ROADMAP_easyOHADA_v3.md §5.3 (circulaire 0478/MEF/DC/SGM/DGI/DCFR
+# — résumé ; la circulaire elle-même n'est pas dans ce dépôt, mais son
+# texte intégral pour les conditions générales de recevabilité est
+# reproduit tel quel, en texte statique sans formule, dans le classeur DGI
+# lui-même, feuille "RECEVABILITE" — vérifié le 2026-08-25).
+#
+# Sur les 10 contrôles du catalogue, 5 sont implémentés ici : REC-02, 06,
+# 07, 08, 10. Les 5 autres (REC-01, 03, 04, 05, 09) sont hors périmètre v1
+# — aucune donnée exploitable dans le classeur pour les évaluer sans
+# risquer un faux positif (seuils sectoriels, distinction champs
+# "grisés"/auto-remplis par e-services, pièces jointes externes,
+# adhésions professionnelles externes) ; détail dans PLAN_PRODUCTION.md.
+#
+# REC-06 et REC-07 ont une particularité par rapport aux autres contrôles
+# du catalogue (y compris REC-02, REC-08, REC-10 ci-dessous) : leur
+# severite est PLAFONNÉE à "ALERTE", jamais "BLOQUANT", même en anomalie
+# franche — décision explicite de Salim (comptable, 2026-08-25), voir le
+# docstring de chaque fonction et PLAN_PRODUCTION.md pour le détail.
+# ─────────────────────────────────────────────────────────────────────────
+
+def normaliser_nom_champ(nom: str) -> str:
+    """Neutralise les retours à la ligne/espaces multiples dans les noms
+    de champ DGI (ex libellés de colonne de la feuille Referentiels, qui
+    contiennent parfois un saut de ligne)."""
+    return " ".join(str(nom).split())
+
+
+def normaliser_code(valeur) -> str:
+    """'00'/'0'/0 -> '0' ; 10/'10' -> '10' — neutralise le mélange de
+    types str/int observé dans la feuille Referentiels (ex champ ZX :
+    '00'..'09' en chaînes avec zéro initial, 10..19 en entiers ; vérifié
+    le 2026-08-25 sur samples/DGI-Etats-Financiers-BJ.xlsm)."""
+    s = str(valeur).strip()
+    return s.lstrip("0") or "0"
+
+
+def controler_recevabilite_feuilles_presentes(
+    feuilles_disponibles: set[str],
+) -> list[ResultatControle]:
+    """REC-02 — les feuilles structurellement obligatoires (BILAN,
+    RESULTAT, TFT, FICHE R1 à R4) sont-elles présentes dans le classeur ?
+    Ne vérifie PAS la présence des feuilles NOTE X individuelles : déjà
+    couvert par controler_fiche_r4() (paramètre feuilles_disponibles),
+    pour ne pas dupliquer cette vérification."""
+    requises = {"BILAN", "RESULTAT", "TFT", "FICHE R1", "FICHE R2", "FICHE R3", "FICHE R4"}
+    presentes = {f.strip().upper() for f in feuilles_disponibles}
+    manquantes = sorted(requises - presentes)
+
+    message = (
+        "Toutes les feuilles structurellement obligatoires sont présentes."
+        if not manquantes else
+        f"Feuille(s) obligatoire(s) manquante(s) : {', '.join(manquantes)}."
+    )
+    return [ResultatControle(
+        id="REC-02",
+        libelle="Présence des feuilles obligatoires",
+        severite="BLOQUANT",
+        statut="OK" if not manquantes else "ANOMALIE",
+        ecart=float(len(manquantes)),
+        tolerance=0.0,
+        sources=(),
+        message=message,
+    )]
+
+
+def _ajouter_mois(date, mois: int):
+    """Ajoute `mois` mois à une date, en clampant le jour au dernier jour
+    du mois cible si besoin (ex 31/01 + 1 mois -> 28 ou 29/02)."""
+    annee = date.year + (date.month - 1 + mois) // 12
+    mois_cible = (date.month - 1 + mois) % 12 + 1
+    jour = min(date.day, calendar.monthrange(annee, mois_cible)[1])
+    return date.replace(year=annee, month=mois_cible, day=jour)
+
+
+def controler_recevabilite_dates(
+    date_arrete,
+    date_signature,
+    *,
+    delai_depot_mois: int = 4,
+) -> list[ResultatControle]:
+    """REC-06 — la date de signature des états financiers (FICHE R1, ZV)
+    doit se situer entre la date d'arrêté des comptes (ZB) et la fin du
+    délai légal de dépôt (30 avril N+1 pour un exercice clos au 31/12/N,
+    soit arrêté + 4 mois — confirmé par Salim, comptable, 2026-08-25).
+
+    IMPORTANT — severite toujours "ALERTE", jamais "BLOQUANT", même en cas
+    d'anomalie franche : une date hors délai est très souvent une omission
+    ou une erreur de saisie d'année, pas un motif réel de non-recevabilité
+    (cas observé sur samples/DGI-Etats-Financiers-HF 2025_VALIDER.xlsm,
+    fixture locale non committée : ZV=30/04/2025 pour un exercice clos le
+    31/12/2025, vraisemblablement 30/04/2026 attendu). Contrairement aux
+    contrôles arithmétiques (ARI-01 etc.), un écart ici n'est jamais
+    bloquant côté DGI en soi — voir PLAN_PRODUCTION.md."""
+    if date_arrete is None or date_signature is None:
+        return [ResultatControle(
+            id="REC-06", libelle="Cohérence de la date de signature",
+            severite="INFO", statut="NON_VERIFIABLE", ecart=0.0, tolerance=0.0,
+            sources=(),
+            message="Date d'arrêté ou date de signature absente : non vérifiable.",
+        )]
+
+    borne_max = _ajouter_mois(date_arrete, delai_depot_mois)
+    dans_delai = date_arrete <= date_signature <= borne_max
+    if dans_delai:
+        ecart_jours = 0
+    elif date_signature < date_arrete:
+        ecart_jours = (date_arrete - date_signature).days
+    else:
+        ecart_jours = (date_signature - borne_max).days
+
+    message = (
+        f"Date de signature ({date_signature:%d/%m/%Y}) cohérente avec le délai légal de "
+        f"dépôt (entre l'arrêté du {date_arrete:%d/%m/%Y} et le {borne_max:%d/%m/%Y})."
+        if dans_delai else
+        f"Date de signature ({date_signature:%d/%m/%Y}) hors du délai légal habituel "
+        f"(entre l'arrêté du {date_arrete:%d/%m/%Y} et le {borne_max:%d/%m/%Y}) — probable "
+        "omission ou erreur de saisie d'année, à vérifier manuellement ; ce n'est pas en "
+        "soi un motif de non-recevabilité de la liasse."
+    )
+    return [ResultatControle(
+        id="REC-06", libelle="Cohérence de la date de signature",
+        severite="ALERTE",
+        statut="OK" if dans_delai else "ANOMALIE",
+        ecart=float(ecart_jours), tolerance=0.0, sources=(), message=message,
+    )]
+
+
+@dataclass(frozen=True)
+class ReferentielsDGI:
+    """Nomenclatures fermées de la feuille Referentiels du classeur DGI
+    (Sprint 3 Phase 4b, REC-07) : un ensemble de codes valides, déjà
+    normalisés (normaliser_code), par nom de champ (normalisé via
+    normaliser_nom_champ — le CHAMP écrit ligne 2 de la feuille)."""
+    codes_par_champ: dict[str, frozenset[str]]
+
+
+def controler_recevabilite_codes_nomenclature(
+    codes_saisis: dict[str, object],
+    referentiels: ReferentielsDGI,
+) -> list[ResultatControle]:
+    """REC-07 — chaque code saisi (forme juridique, régime fiscal, pays du
+    siège social, code nomenclature d'activité...) figure-t-il dans la
+    nomenclature Referentiels correspondante ?
+
+    IMPORTANT — severite jamais au-delà de "ALERTE", même en anomalie
+    franche (code présent mais absent du référentiel) : selon Salim
+    (comptable, 2026-08-25), un code non conforme ne rend PAS la liasse
+    irrecevable en pratique — seules les données comptables et les
+    informations d'identification essentielles (IFU, activité) comptent
+    réellement pour la recevabilité. Cohérent avec le constat que ces
+    champs (ZX/ZY/ZZ1) sont vides même sur le fichier réel HF 2025 déjà
+    validé côté e-services — ils ne conditionnent visiblement pas la
+    recevabilité.
+
+    `codes_saisis` : {nom_champ: valeur_brute}. nom_champ est normalisé
+    via normaliser_nom_champ() avant recherche dans
+    referentiels.codes_par_champ — l'appelant n'a pas besoin de le faire
+    lui-même."""
+    resultats = []
+    for champ_brut, valeur in codes_saisis.items():
+        champ = normaliser_nom_champ(champ_brut)
+        valides = referentiels.codes_par_champ.get(champ)
+
+        if valides is None:
+            resultats.append(ResultatControle(
+                id="REC-07", libelle=f"Code nomenclature — {champ}",
+                severite="INFO", statut="NON_VERIFIABLE", ecart=0.0, tolerance=0.0,
+                sources=(),
+                message=f"Champ \"{champ}\" absent de la feuille Referentiels : non vérifiable.",
+            ))
+            continue
+
+        if valeur is None or str(valeur).strip() == "":
+            resultats.append(ResultatControle(
+                id="REC-07", libelle=f"Code nomenclature — {champ}",
+                severite="INFO", statut="NON_VERIFIABLE", ecart=0.0, tolerance=0.0,
+                sources=(),
+                message=f"\"{champ}\" non renseigné : non vérifiable.",
+            ))
+            continue
+
+        code_norm = normaliser_code(valeur)
+        valide = code_norm in valides
+        resultats.append(ResultatControle(
+            id="REC-07", libelle=f"Code nomenclature — {champ}",
+            severite="ALERTE",
+            statut="OK" if valide else "ANOMALIE",
+            ecart=0.0 if valide else 1.0, tolerance=0.0, sources=(),
+            message=(
+                f"\"{champ}\" = {valeur!r} : code valide."
+                if valide else
+                f"\"{champ}\" = {valeur!r} : absent de la nomenclature Referentiels — "
+                "n'empêche pas la recevabilité (donnée non déterminante pour l'acceptation "
+                "DGI), à corriger si possible."
+            ),
+        ))
+    return resultats
+
+
+def controler_recevabilite_ventilation_ca(
+    pourcentage_total: float | None,
+    *,
+    tolerance: float = 0.01,
+) -> list[ResultatControle]:
+    """REC-08 — la ligne TOTAL du tableau de ventilation d'activité
+    (FICHE R2, tableau NO_FR2B) doit valoir 100% (1.0 au format Excel
+    pourcentage). Compare le TOTAL déjà calculé par le classeur, ne
+    resomme pas les lignes individuelles — même logique que COH-06 (faire
+    confiance à une ligne TOTAL plutôt que recalculer).
+
+    `pourcentage_total` à 0 est traité comme "non renseigné", pas comme
+    une anomalie franche à 0% : la cellule TOTAL du template DGI contient
+    une formule qui vaut 0 quand le tableau d'activité est entièrement
+    vide (vérifié le 2026-08-25 sur samples/DGI-Etats-Financiers-BJ.xlsm,
+    template vierge — jamais None dans ce cas, contrairement à une cellule
+    réellement vide). Sans cette exception, tout classeur où FICHE R2 n'a
+    pas été rempli (le cas courant : aucun mapper n'écrit FICHE R2, cf.
+    PLAN_PRODUCTION.md) déclencherait une fausse ANOMALIE."""
+    if not pourcentage_total:
+        return [ResultatControle(
+            id="REC-08", libelle="Ventilation de l'activité (total = 100%)",
+            severite="INFO", statut="NON_VERIFIABLE", ecart=0.0, tolerance=tolerance,
+            sources=(), message="Ligne TOTAL non renseignée (ou tableau d'activité vide) : non vérifiable.",
+        )]
+
+    ecart = abs(pourcentage_total - 1.0)
+    ok = ecart < tolerance
+    message = (
+        f"Ventilation de l'activité cohérente : total = {pourcentage_total:.1%}."
+        if ok else
+        f"Ventilation de l'activité incohérente : total = {pourcentage_total:.1%} (attendu 100%)."
+    )
+    return [ResultatControle(
+        id="REC-08", libelle="Ventilation de l'activité (total = 100%)",
+        severite="ALERTE", statut="OK" if ok else "ANOMALIE",
+        ecart=ecart, tolerance=tolerance, sources=(), message=message,
+    )]
+
+
+def controler_recevabilite_cellules_fixe(
+    taux_remplissage: dict[str, tuple[int, int]],
+) -> list[ResultatControle]:
+    """REC-10 — pour chaque tableau Fixe du schéma DGI, combien de ses
+    champs sont effectivement renseignés dans le classeur généré.
+
+    IMPORTANT — ne renvoie jamais "ANOMALIE" : ChampDGI ne porte aucun
+    indicateur "obligatoire" distinct du type Fixe/Variable (vérifié les
+    2026-08-24/25) ; un tableau entièrement vide n'est donc pas
+    nécessairement une erreur (ex NOTE 8A, intentionnellement laissée
+    vide par décision produit — cf. controler_fiche_r4 /
+    mapper_note8a_vide). Purement informatif : "OK" si au moins un champ
+    est rempli, "NON_VERIFIABLE" sinon."""
+    resultats = []
+    for code_tableau, (nb_remplis, nb_total) in taux_remplissage.items():
+        vide = nb_remplis == 0
+        resultats.append(ResultatControle(
+            id="REC-10", libelle=f"Remplissage — {code_tableau}",
+            severite="INFO",
+            statut="NON_VERIFIABLE" if vide else "OK",
+            ecart=0.0, tolerance=0.0, sources=(),
+            message=(
+                f"{code_tableau} : entièrement vide ({nb_total} champ(s)) — peut être "
+                "normal (aucun indicateur \"obligatoire\" dans le schéma DGI), à vérifier "
+                "au besoin."
+                if vide else
+                f"{code_tableau} : {nb_remplis}/{nb_total} champ(s) renseigné(s)."
+            ),
+        ))
     return resultats
