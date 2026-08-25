@@ -205,6 +205,55 @@ def obtenir_max_row_onglet(schema, nom_onglet: str) -> int | None:
             
     return max_row if max_row > 0 else None
 
+
+def lire_cases_fiche_r4(chemin: str) -> tuple[dict, set]:
+    """
+    Lit la feuille FICHE R4 d'un classeur DGI déjà généré (Sprint 3 Phase
+    4a — contrôle FICHE R4, src/easyohada/domain/controles.py).
+
+    Retourne (cases, feuilles_disponibles) :
+    - cases : {nom_note: (case_A_cochee, case_N_A_cochee)}, lu colonnes
+      9 ("A") / 10 ("N/A"), lignes 9 à 56 (vérifié sur le vrai template
+      DGI le 2026-08-24). "Coché" = valeur non vide après strip() —
+      heuristique permissive, aucun exemple réel de case cochée observé
+      à ce stade ; à ajuster si un fichier réel montre un autre format.
+    - feuilles_disponibles : wb.sheetnames, pour que le contrôle détecte
+      dynamiquement les notes listées en FICHE R4 sans onglet
+      correspondant (ex NOTE 8B/8C dans le template DGI actuel), sans
+      liste codée en dur.
+
+    Lecture openpyxl autonome (pas de session Excel COM requise) — usage
+    ponctuel/audit d'un fichier déjà généré. Pas encore appelée depuis
+    run_import() : voir PLAN_PRODUCTION.md pour la piste de câblage
+    future (lecture COM sur le classeur encore ouvert, juste après
+    l'étape "Données financières", sans attendre la sauvegarde disque).
+    """
+    wb = load_workbook(chemin, read_only=True, data_only=True)
+    try:
+        feuilles_disponibles = set(wb.sheetnames)
+        nom_feuille_r4 = next(
+            (n for n in wb.sheetnames if n.strip().upper() == "FICHE R4"), None
+        )
+        if nom_feuille_r4 is None:
+            return {}, feuilles_disponibles
+
+        ws = wb[nom_feuille_r4]
+        cases = {}
+        for r in range(9, 57):
+            nom_note = ws.cell(row=r, column=1).value
+            if not nom_note:
+                continue
+            nom_note = str(nom_note).strip()
+            if not nom_note:
+                continue
+            case_a = bool(str(ws.cell(row=r, column=9).value or '').strip())
+            case_na = bool(str(ws.cell(row=r, column=10).value or '').strip())
+            cases[nom_note] = (case_a, case_na)
+        return cases, feuilles_disponibles
+    finally:
+        wb.close()
+
+
 def ecrire_cellule(ws_com, row: int, col: int, valeur, log_fn=print):
     """
     Écrit une valeur dans une cellule COM Excel de la manière la plus neutre possible.

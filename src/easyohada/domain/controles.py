@@ -421,3 +421,181 @@ def controler_note_vs_ligne_referente(
         ))
 
     return resultats
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# FICHE R4 — cohérence des cases A/N-A avec le contenu réel (Sprint 3
+# Phase 4a). Consomme le journal d'appariement (Phase 2) pour savoir si
+# une note a été effectivement remplie — ne relit jamais les feuilles
+# NOTE elles-mêmes. Classification établie et vérifiée le 2026-08-24
+# contre le vrai template DGI (samples/DGI-Etats-Financiers-BJ.xlsm) —
+# voir PLAN_PRODUCTION.md pour le détail.
+# ─────────────────────────────────────────────────────────────────────────
+
+# Référentiel fixe (codes/nomenclature), pas une note à cocher au sens
+# comptable — exclue de la boucle entièrement.
+NOTES_HORS_SUJET_FICHE_R4 = {"NOTE 36"}
+
+# Automatisables en principe (structure chiffrée observée dans le fichier
+# réel) mais pas encore câblées dans NOTES_CONFIG — limite de l'outil,
+# pas de la liasse.
+NOTES_NON_CABLEES_FICHE_R4 = {"NOTE 3D", "NOTE 27B"}
+
+# Hors périmètre par nature ou par décision produit explicite — jamais
+# traité comme une anomalie, quel que soit le contenu réel du classeur.
+#
+# NOTE (correction du 2026-08-24) : NOTE 8B et NOTE 8C ont bien un onglet
+# réel dans le template DGI (vérifié empiriquement — contrairement à une
+# hypothèse initiale erronée pendant la conception). Elles sont donc
+# listées ici explicitement (même famille que NOTE 8A : tableaux
+# d'étalement spécialisés, absents du fichier source Perfecto et d'aucun
+# mapper), et PAS via la détection dynamique "feuille inexistante"
+# (celle-ci reste un filet de sécurité générique pour une future version
+# du template DGI qui omettrait réellement un onglet listé en FICHE R4 —
+# aucun exemple réel de ce cas dans ce fichier, seule NOTE 36 est dans ce
+# cas et elle est déjà exclue de la boucle avant d'atteindre ce test).
+RAISON_HORS_PERIMETRE_FICHE_R4 = {
+    "NOTE 3E": "note narrative (texte libre sur les réévaluations), pas une donnée chiffrée automatisable",
+    "NOTE 8A": "exclue par décision produit (mapper_note8a_vide, conformité DGI) — jamais remplie intentionnellement",
+    "NOTE 8B": "tableau d'étalement spécialisé (provisions à répartir), absent du fichier source et non câblé",
+    "NOTE 8C": "tableau d'étalement spécialisé (engagements de retraite), absent du fichier source et non câblé",
+    "NOTE 12": "note majoritairement narrative (commentaires libres sur écarts de conversion et transferts de charges)",
+    "NOTE 13": "donnée nominative (actionnariat), pas une donnée comptable issue d'un export standard",
+    "NOTE 32": "donnée de gestion de production (quantités/valeurs), hors d'un export comptable standard",
+    "NOTE 33": "donnée de gestion de production (quantités/valeurs), hors d'un export comptable standard",
+    "NOTE 35": "note narrative RSE, obligatoire seulement pour les entités de plus de 250 salariés",
+}
+
+
+def _resultat_fiche_r4_non_verifiable(nom_note_brut: str, raison: str) -> ResultatControle:
+    return ResultatControle(
+        id="FICHE-R4",
+        libelle=f"FICHE R4 — {nom_note_brut}",
+        severite="INFO",
+        statut="NON_VERIFIABLE",
+        ecart=0.0,
+        tolerance=0.0,
+        sources=(),
+        message=f"{nom_note_brut} : {raison}.",
+    )
+
+
+def controler_fiche_r4(
+    journal_appariement: list[Appariement],
+    cases_fiche_r4: dict[str, tuple[bool, bool]],
+    *,
+    feuilles_disponibles: set[str] | None = None,
+) -> list[ResultatControle]:
+    """Vérifie que les cases "A"/"N-A" de FICHE R4 correspondent à ce qui
+    a été effectivement rempli dans chaque feuille NOTE, d'après le
+    journal d'appariement (Phase 2) — jamais une relecture indépendante
+    des notes.
+
+    `cases_fiche_r4` : {nom_note: (case_A_cochee, case_N_A_cochee)},
+    typiquement produit par `easyOHADA.lire_cases_fiche_r4()`.
+    `feuilles_disponibles` : noms des feuilles réellement présentes dans
+    le classeur — si fourni, une note listée en FICHE R4 sans feuille
+    correspondante (ex NOTE 8B/8C dans le template DGI actuel) est
+    automatiquement NON_VERIFIABLE, sans liste codée en dur.
+    """
+    notes_remplies = {
+        a.feuille_dgi.strip().upper()
+        for a in journal_appariement
+        if a.feuille_dgi.strip().upper().startswith("NOTE")
+    }
+    feuilles_norm = (
+        {f.strip().upper() for f in feuilles_disponibles}
+        if feuilles_disponibles is not None else None
+    )
+
+    resultats: list[ResultatControle] = []
+
+    for nom_note_brut, (case_a, case_na) in cases_fiche_r4.items():
+        nom_note = nom_note_brut.strip().upper()
+
+        if nom_note in NOTES_HORS_SUJET_FICHE_R4:
+            continue
+
+        if feuilles_norm is not None and nom_note not in feuilles_norm:
+            resultats.append(_resultat_fiche_r4_non_verifiable(
+                nom_note_brut, "aucune feuille correspondante dans ce classeur DGI"
+            ))
+            continue
+
+        if nom_note in RAISON_HORS_PERIMETRE_FICHE_R4:
+            resultats.append(_resultat_fiche_r4_non_verifiable(
+                nom_note_brut, RAISON_HORS_PERIMETRE_FICHE_R4[nom_note]
+            ))
+            continue
+
+        if nom_note in NOTES_NON_CABLEES_FICHE_R4:
+            resultats.append(_resultat_fiche_r4_non_verifiable(
+                nom_note_brut,
+                "mapping non implémenté (note automatisable en principe, "
+                "pas encore câblée dans NOTES_CONFIG)",
+            ))
+            continue
+
+        remplie = nom_note in notes_remplies
+
+        if case_a and case_na:
+            resultats.append(ResultatControle(
+                id="FICHE-R4",
+                libelle=f"FICHE R4 — {nom_note_brut}",
+                severite="ALERTE",
+                statut="ANOMALIE",
+                ecart=0.0,
+                tolerance=0.0,
+                sources=(),
+                message=(
+                    f"{nom_note_brut} : les cases \"A\" et \"N/A\" sont cochées "
+                    "simultanément dans FICHE R4 — incohérence dans la fiche "
+                    "elle-même, indépendamment du contenu de la note."
+                ),
+            ))
+            continue
+
+        if not case_a and not case_na:
+            resultats.append(ResultatControle(
+                id="FICHE-R4",
+                libelle=f"FICHE R4 — {nom_note_brut}",
+                severite="INFO",
+                statut="NON_VERIFIABLE",
+                ecart=0.0,
+                tolerance=0.0,
+                sources=(),
+                message=(
+                    f"{nom_note_brut} : aucune case cochée dans FICHE R4 (ni A ni "
+                    "N/A) — impossible de vérifier la cohérence. D'après "
+                    f"l'import, cette note est {'remplie' if remplie else 'vide'}."
+                ),
+            ))
+            continue
+
+        coherent = (case_a and remplie) or (case_na and not remplie)
+        case_cochee = "A" if case_a else "N/A"
+        if coherent:
+            message = (
+                f"{nom_note_brut} : cohérent — case \"{case_cochee}\" cochée et "
+                f"note effectivement {'remplie' if remplie else 'vide'} d'après "
+                "l'import."
+            )
+        else:
+            message = (
+                f"{nom_note_brut} : incohérent — case \"{case_cochee}\" cochée "
+                f"mais la note est en réalité {'remplie' if remplie else 'vide'} "
+                "d'après l'import."
+            )
+
+        resultats.append(ResultatControle(
+            id="FICHE-R4",
+            libelle=f"FICHE R4 — {nom_note_brut}",
+            severite="ALERTE",
+            statut="OK" if coherent else "ANOMALIE",
+            ecart=0.0,
+            tolerance=0.0,
+            sources=(),
+            message=message,
+        ))
+
+    return resultats
