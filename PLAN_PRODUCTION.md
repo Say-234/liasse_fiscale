@@ -277,6 +277,121 @@ remplies (vérifié sur le fichier réel HF 2025). Aucun contrôle actuel ne
 lit FICHE R3 — mais toute future lecture devra itérer sur un nombre
 variable de lignes, pas supposer une seule ligne.
 
+**Investigation de signe comptable — `appliquer_signe()` (2026-08-25/26,
+hors catalogue Sprint 3, déclenchée pendant les tests réels de Phase
+4b)** — **résultat net : RESULTAT corrigé (livré), le bug initialement
+signalé reste OUVERT, non résolu.** À lire en entier avant de toucher à
+`appliquer_signe()`/`SIGNES_TFT`/`NOTE34_MAP` dans une future session —
+l'historique ci-dessous existe pour éviter de refaire deux fois la même
+sur-généralisation non vérifiée.
+
+**Bug d'origine, toujours NON résolu** : Salim a signalé, sur des
+données réelles d'une entreprise cliente de son stage (non committées,
+non reproduites ici), des montants réellement négatifs dans la source
+OHADA écrits en positif dans le DGI (`TFT ZH` observé en écart net,
+`verifier_coherence()` l'avait correctement flaggé ❌). **Ce bug précis
+n'a pas été isolé ni corrigé** — voir plus bas pourquoi, et ce qu'il
+reste à faire.
+
+*Cause initiale identifiée* : pour `signe_dgi ∈ {'+','-'}`,
+`appliquer_signe()` faisait inconditionnellement `abs(v)`/`-abs(v)`,
+sans jamais regarder le signe réel de la source — le paramètre
+`signe_ohada` était accepté mais mort (jamais lu dans le corps de la
+fonction).
+
+**Deux tentatives de correctif large, chacune invalidée par une
+vérification indépendante — la vraie leçon : ne jamais généraliser une
+règle de signe depuis 1-2 lignes vérifiées vers toute une table.**
+
+1. *Tentative 1 (25/08)* : ne plus jamais coercer nulle part (RESULTAT,
+   TFT, NOTE 34), en s'appuyant sur les notes de bas de page officielles
+   du template DGI, feuille RESULTAT — col. 7, en-tête `"(2)"` : *"Les
+   signes de cette colonne sont **indicateurs** du sens structurel des
+   soldes"* ; note `"(1)"` sur la colonne montant : *"Les montants
+   seront précédés de signes (+) ou (-) **en fonction de leurs soldes
+   dans la balance générale**"*. **Invalidée pour RESULTAT** : en
+   reconstruisant la cascade `XI = XG+XH+RQ+RS` ligne par ligne sur
+   données réelles, le résultat net recalculé (499 949 038) ne
+   correspondait plus au total indépendant déjà calculé par la source
+   OHADA elle-même (feuille NOTE 34, "RESULTAT NET" = **6 620 798**, qui
+   correspondait exactement à l'ancien code coercitif). Cause réelle :
+   la source RESULTAT stocke ses montants **toujours non signés**
+   (magnitude brute, ex. "Autres achats" = `227043055`, jamais négatif)
+   — le signe réel vit dans une **colonne dédiée séparée** de la source
+   (`entry['signe']`, lue par `mapper_resultat()` mais jusque-là jamais
+   utilisée). Les cascades RESULTAT du template DGI sont de simples
+   additions (`XD = XC + RK`, jamais de soustraction explicite) : sans
+   signe correct sur les lignes de charge, l'addition les traite comme
+   des produits — d'où le résultat net gonflé x75.
+
+2. *Tentative 2 (26/08)* : "jamais coercer" limité à TFT (RESULTAT
+   corrigé via `entry['signe']`, NOTE 34 revenue à l'origine) — sur la
+   base d'avoir vérifié `FD`/`FE` (déjà non coercées d'origine dans
+   `SIGNES_TFT`, via `'inv'`/`'as_is'`) et extrapolé au reste de la
+   table SANS vérifier chaque ligne. **Invalidée à son tour** : preuve
+   indépendante contraire trouvée dans NOTE 34 source, ligne "CONTRÔLE
+   TRESORERIE NETTE" = `(TRESORERIE-ACTIF) - (TRESORERIE-PASSIF)`,
+   calculée hors de tout code TFT — vaut **6 625 578**, identique au ZH
+   d'origine (coercitif), pas au ZH "jamais coercé" (16 963 060). Cause
+   réelle : `FG`/`FM`/`FQ` (au moins) stockent aussi un montant non
+   signé dans la source TFT (`FG` = `204202` brut, positif), sans
+   colonne signe dédiée pour les signer autrement — le signe DGI
+   (`SIGNES_TFT`) est la SEULE source de vérité disponible pour ces
+   lignes, et l'auteur d'origine avait déjà correctement isolé les deux
+   exceptions (`FD`/`FE`).
+
+**Ce qui est réellement livré (3e temps, retenu)** :
+
+| Feuille | Structure de la source (vérifiée) | Comportement livré |
+| --- | --- | --- |
+| RESULTAT | montant non signé + colonne signe dédiée (`entry['signe']`, `o_col_signe=2`) | `signe_ohada` fait autorité (réactivé dans `appliquer_signe()`, zéro changement de call site — `mapper_resultat()` le passait déjà). Vérifié : RESULTAT NET identique au total indépendant NOTE 34 source, 0 changement de valeur sur le fichier réel HF 2025 (les deux méthodes concordaient déjà ici — la source réelle est maintenant la référence, pas une table statique). |
+| TFT | **hétérogène** (`FD`/`FE` déjà signés, au moins `FG`/`FM`/`FQ` non signés), aucune colonne signe dédiée | **comportement d'ORIGINE restauré à l'identique** (coercition via `SIGNES_TFT` inchangée) — vérifié correct via NOTE 34 source (`CONTRÔLE TRESORERIE NETTE`). **Le bug réel signalé par Salim reste ici, non résolu.** |
+| NOTE 34 | **hétérogène** également (au moins 2 lignes de sens opposé vérifiées : bridge CAFG type RESULTAT vs "Capitaux propres" type TFT) | comportement d'origine restauré à l'identique (`mapper_note34()` inchangée) |
+
+`SIGNES_TFT`/`SIGNES_RESULTAT`/`NOTE34_MAP` restent inchangées en tant
+que tables dans les trois cas — seul le rôle de `SIGNES_RESULTAT` change
+(non consultée pour signer, `entry['signe']` de la source fait foi).
+
+**⚠️ Dette technique explicite n°1 — bug de signe TFT/NOTE34 NON
+résolu (pas un oubli, une limite assumée de cette session)** : le bug
+observé par Salim sur un dossier client externe (Sprint 3, session du
+2026-08-25) est réel mais reste présent dans le code après ce commit.
+Il n'a pas pu être isolé sans risquer de casser les lignes qui, elles,
+ont légitimement besoin de la coercition (cf. tentative 2 ci-dessus).
+**À investiguer séparément**, avec une reproduction isolant précisément
+la ligne fautive sur les données réelles concernées (ou une
+construction manuelle équivalente si la confidentialité l'exige) — ne
+pas généraliser depuis le seul fichier de référence `OHADAr HF
+2025.xlsx`, qui s'est révélé deux fois insuffisant pour trancher seul.
+
+**⚠️ Dette technique explicite n°2 — audit ligne par ligne de
+`SIGNES_TFT`/`NOTE34_MAP`** (même cause que la dette n°1) : ~17 lignes
+TFT + ~50 lignes NOTE 34 à vérifier une par une contre une référence
+indépendante (comparer chaque ligne à son équivalent déjà calculé
+ailleurs dans la source quand c'est possible — ex. NOTE 34 pour les
+lignes de flux/trésorerie/endettement de TFT, RESULTAT pour les lignes
+de charge du pont CAFG de NOTE 34). Piste déjà dégagée pour NOTE 34 :
+les lignes "pont CAFG" (~rows 20-34 de la source) semblent non signées
+comme RESULTAT (coercition à garder), tandis que les lignes de niveau
+("Capitaux propres", "Ressources stables", "FDR", "BFR", "Trésorerie
+nette", "Flux de trésorerie" x3, "Endettement") semblent déjà signées
+comme TFT (coercition à retirer) — hypothèse à vérifier ligne par ligne
+avant d'implémenter, pas à coder directement. À traiter dans une session
+dédiée, pas dans la précipitation d'un correctif déjà sensible.
+
+*Comparaison avant/après sur données réelles, état final livré*
+(`samples/OHADAr HF 2025.xlsx` + `samples/DGI-Etats-Financiers-BJ.xlsm`,
+déjà trackés — jamais la fixture confidentielle `_VALIDER.xlsm`) :
+**0 changement de valeur sur RESULTAT/TFT/NOTE 34** — RESULTAT NET
+(6 620 798) et TFT ZH (6 625 578) confirmés contre leurs références
+indépendantes respectives dans NOTE 34 source, TFT et NOTE 34 identiques
+à l'origine.
+
+*Non-régression* : 113/113 tests unitaires + 1/1 e2e COM, tous verts
+après correctif final (aucun test existant n'exerçait la branche
+coercitive avec une valeur dont le résultat attendu changerait — vérifié
+par inspection avant de coder, cf. discussion du 2026-08-25).
+
 **Critère de sortie Sprint 3** : bilan délibérément déséquilibré → alerte visible avant écriture.
 
 **Dette technique connue** : `easyohada.infrastructure.ohada_reader.normaliser()`

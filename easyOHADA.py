@@ -87,17 +87,50 @@ def appliquer_signe(valeur, signe_ohada: str, signe_dgi_col: str, signe_dgi_lbl:
     """
     Calcule la valeur finale à écrire dans le DGI.
 
-    Logique :
-    1. Le signe_dgi_col (colonne signe dédiée dans DGI) est prioritaire.
-    2. Sinon on utilise le signe_dgi_lbl (préfixe libellé DGI).
-    3. Le signe_ohada (colonne signe OHADA) indique si la valeur source
-       est déjà signée dans OHADA ou si on travaille avec la valeur absolue.
+    CORRECTIF du 2026-08-25/26 (trois temps successifs, chacun invalidé
+    puis affiné par une vérification indépendante — cf. PLAN_PRODUCTION.md
+    pour le détail complet et ne pas répéter cette histoire sans la lire) :
 
-    Règle finale :
-    - Si signe DGI attendu = '-' → la valeur dans DGI doit être négative
-    - Si signe DGI attendu = '+' → la valeur dans DGI doit être positive
-    - Si '-/+' → on conserve le signe OHADA tel quel
-    - Si pas de signe DGI → on conserve la valeur OHADA telle quelle
+    1er temps : '+'/'-' ne coerçaient plus jamais nulle part, sous
+    prétexte que le signe DGI n'est qu'indicatif (notes (1)/(2) du
+    template DGI officiel, feuille RESULTAT). Invalidé pour RESULTAT :
+    sa source OHADA stocke les montants TOUJOURS non signés (magnitude),
+    le signe réel vivant dans une colonne dédiée séparée — lue par
+    mapper_resultat() dans `entry['signe']` et transmise ici via
+    `signe_ohada`, mais jamais utilisée jusque-là. Résultat Net gonflé
+    x75 sur données réelles (détecté en vérifiant la cascade RESULTAT
+    ligne à ligne contre le total indépendant déjà calculé par NOTE 34
+    source).
+
+    2e temps : "jamais coercer" limité à TFT (RESULTAT corrigé via
+    `signe_ohada`, NOTE 34 revenue à l'origine). Invalidé à son tour pour
+    TFT, sur la seule base d'avoir vérifié FD/FE (déjà non coercées
+    d'origine, via 'inv'/'as_is') et extrapolé au reste de la table sans
+    vérifier chaque ligne. Preuve indépendante contraire (NOTE 34 source,
+    ligne "CONTRÔLE TRESORERIE NETTE", calculée depuis Trésorerie-Actif/
+    Trésorerie-Passif hors de tout code TFT) : correspond exactement au
+    ZH d'origine (coercitif), pas au ZH "jamais coercé". Cause : au moins
+    FG/FM/FQ stockent aussi un montant non signé dans la source TFT, sans
+    colonne signe dédiée pour le signer (contrairement à RESULTAT) — seul
+    le signe DGI (`SIGNES_TFT`) permet de les signer correctement, et
+    l'auteur d'origine l'avait déjà bien fait à l'exception near FD/FE.
+
+    3e temps (retenu) : distinction par STRUCTURE DE STOCKAGE réellement
+    vérifiée ligne par ligne, pas supposée par nature comptable :
+    - RESULTAT : montant non signé + colonne signe dédiée → `signe_ohada`
+      fait autorité (vérifié deux fois : résultat identique au total
+      indépendant NOTE 34 source).
+    - TFT : comportement d'ORIGINE restauré intégralement (coercition via
+      `SIGNES_TFT`, `'inv'`/`'as_is'` déjà correctement isolés pour
+      FD/FE) — vérifié correct via NOTE 34 source. Le bug réel signalé
+      par Salim sur données d'un autre client reste RÉEL mais NON résolu
+      ici : aucune preuve dans ce fichier ne permet de l'isoler sans
+      risquer de casser les lignes qui, elles, ont besoin de la
+      coercition — dette technique explicite (PLAN_PRODUCTION.md).
+    - NOTE 34 : hétérogène (mélange des deux structures selon la ligne),
+      non résolu — `mapper_note34()` garde sa coercition d'origine.
+      Même dette technique que TFT : audit ligne par ligne nécessaire
+      avant tout changement.
     """
     if valeur is None:
         return None
@@ -112,24 +145,27 @@ def appliquer_signe(valeur, signe_ohada: str, signe_dgi_col: str, signe_dgi_lbl:
     if v == 0:
         return None
 
-    signe_dgi = signe_dgi_col or signe_dgi_lbl
+    # 1. Signe propre à la source (colonne signe dédiée OHADA, quand elle
+    #    existe — ex RESULTAT) : le montant y est non signé, ce signe est
+    #    la seule façon de le signer correctement. Fait autorité.
+    if signe_ohada == '-':
+        return -abs(v)
+    if signe_ohada == '+':
+        return abs(v)
 
+    # 2. Pas de signe source dédié (TFT, NOTE 34 — aucune colonne signe
+    #    séparée n'est lue pour ces feuilles) : repli sur le signe DGI,
+    #    comportement d'ORIGINE conservé tel quel (vérifié correct pour
+    #    TFT via NOTE 34 source — voir ci-dessus).
+    signe_dgi = signe_dgi_col or signe_dgi_lbl
     if signe_dgi == '-':
         return -abs(v)
-    elif signe_dgi == '+':
+    if signe_dgi == '+':
         return abs(v)
-    elif signe_dgi == '-/+':
-        # Conserver le signe OHADA (la valeur est déjà signée)
-        return v
-    elif signe_dgi == 'inv':
-        # Inverser le signe OHADA (cas FD : variation créances)
+    if signe_dgi == 'inv':
         return -v
-    elif signe_dgi == 'as_is':
-        # Garder exactement la valeur OHADA (cas FE : variation passif)
-        return v
-    else:
-        # Pas de règle de signe → conserver tel quel
-        return v
+    # '-/+', 'as_is', ou pas de règle -> la valeur porte déjà son signe réel
+    return v
 
 def parse_date_utilisateur(s: str):
     """
@@ -929,7 +965,13 @@ def mapper_note34(ohada: dict, wb_dgi_com, log_fn):
             nb_skip += 1
             continue
 
-        # Appliquer signe
+        # NOTE 34 : source hétérogène (vérifié le 2026-08-26 — certaines
+        # lignes stockent un montant non signé comme RESULTAT, d'autres
+        # une valeur déjà signée comme TFT, sans colonne signe dédiée
+        # pour trancher automatiquement). Coercition d'ORIGINE conservée
+        # volontairement ici (pas de passage par appliquer_signe()) en
+        # attendant l'audit ligne par ligne de NOTE34_MAP — cf. dette
+        # technique explicite, PLAN_PRODUCTION.md.
         if signe_dgi == '-':
             vd_N  = -abs(float(v_N))  if v_N  is not None else None
             vd_N1 = -abs(float(v_N1)) if v_N1 is not None else None
