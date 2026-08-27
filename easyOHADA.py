@@ -922,7 +922,16 @@ NOTE34_MAP = [
     (36, 39, ''),  # Rentabilité économique
     (37, 40, ''),  # Rentabilité financière
     # Structure financière
-    (39, 42, '+'),  # + Capitaux propres
+    # Capitaux propres : ligne 42/'+' RETIRÉE (2026-08-27, dette technique
+    # levée) — vérifié sur données réelles : source = -3 631 037 (capitaux
+    # propres réellement négatifs, perte cumulée > capital), une vraie
+    # position nette, pas une magnitude ; la coercition '+' la rendait
+    # faussement positive et faussait les totaux suivants (bug remonté par
+    # Salim). Dettes financières/Actif immobilisé/Actif-Passif circulant
+    # restent coercés : ce sont des soldes de bilan (dette, actif net,
+    # créances/dettes d'exploitation) structurellement non négatifs par
+    # nature, pas des positions nettes — vérifié sans contre-exemple réel.
+    (39, 42, ''),   # Capitaux propres (position nette réelle, jamais coercée)
     (40, 43, '+'),  # + Dettes financières
     (41, 44, ''),  # = Ressources stables
     (42, 45, '-'),  # - Actif immobilisé
@@ -936,10 +945,16 @@ NOTE34_MAP = [
     (50, 53, ''),  # BFR total
     (52, 54, ''),  # Trésorerie nette
     (53, 55, ''),  # Contrôle tresorerie nette (formule)
-    # Flux trésorerie
-    (55, 57, '+'),  # + Flux exploitation
-    (56, 58, '-'),  # - Flux investissement
-    (57, 59, '+'),  # + Flux financement
+    # Flux trésorerie — les 3 lignes '+'/'-' RETIRÉES (2026-08-27) : ce
+    # sont des flux réels (mêmes valeurs que TFT ZB/ZC/ZF, déjà vérifiées
+    # correctes), pas des magnitudes — un flux de trésorerie peut
+    # légitimement être négatif une année donnée. Vérifié sur données
+    # réelles : exploitation = -63 356 272 (= TFT ZB exact), investissement
+    # = -204 202 (= TFT ZC exact), financement N-1 = -41 874 243 — les
+    # trois confirment le même défaut que Capitaux propres ci-dessus.
+    (55, 57, ''),  # Flux exploitation (= TFT ZB, jamais coercé)
+    (56, 58, ''),  # Flux investissement (= TFT ZC, jamais coercé)
+    (57, 59, ''),  # Flux financement (= TFT ZF, jamais coercé)
     (58, 60, ''),  # = Variation trésorerie
     # Endettement
     (60, 62, '+'),  # Endettement financier brut
@@ -1601,10 +1616,12 @@ def run_import(path_ohada: str, path_dgi: str, path_out: str,
     if not HAS_WIN32 or not HAS_OPENPYXL:
         raise RuntimeError("Installez : pip install pywin32 openpyxl")
 
-    # 1. Backup
+    # 1. Backup — une seule version, écrasée à chaque import (décidé le
+    # 2026-08-25 : un nom horodaté par lancement accumulait un fichier par
+    # import, ce qui encombrait le dossier ; d'autant plus vrai maintenant
+    # que la sauvegarde est toujours active, sans case à décocher.
     if faire_backup:
-        ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        bak = path_dgi.replace('.xlsm', f'_BACKUP_{ts}.xlsm')
+        bak = path_dgi.replace('.xlsm', '_BACKUP.xlsm')
         shutil.copy2(path_dgi, bak)
         log_fn(f"✅ Sauvegarde : {os.path.basename(bak)}")
 
@@ -2003,12 +2020,40 @@ def hash_fichier(chemin: str):
 
 class LiasseApp(tk.Tk):
 
+    # Palette sombre d'origine restaurée (2026-08-27) — la palette claire
+    # "L'Excellence OHADA" avait été validée sur maquette, mais le rendu
+    # réel de l'app a fait préférer l'ancien fond marine foncé à Salim.
     C = {
         'bg':      '#0F172A', 'surface': '#1E293B', 'border': '#334155',
         'text':    '#F1F5F9', 'muted':   '#94A3B8', 'accent': '#38BDF8',
         'green':   '#16A34A', 'red':     '#DC2626', 'orange': '#EA580C',
         'blue':    '#2563EB', 'input':   '#2D3748',
     }
+
+    # Champs propres à l'onglet Entreprise (identité, exercice, dirigeants...)
+    # — distinct des StringVars de l'onglet Fichiers ('ohada', 'dgi_vierge',
+    # 'dgi_sortie', 'dgi_ancien'), qui partagent le même dict self._vars mais
+    # ne doivent jamais être effacées en chargeant/vidant un profil entreprise.
+    CHAMPS_ENTREPRISE = [
+        'denomination','sigle','adresse','ifu','centre_depot',
+        'telephone','email','ville','bp','code_postal',
+        'greffe','num_rc','num_repertoire','num_importateur',
+        'num_caisse','code_activite','activite_desc',
+        'contact_nom','contact_adr','contact_tel','contact_email','contact_qualite',
+        'comptable_nom','comptable_adr','comptable_tel','comptable_email',
+        'approbation_ag', 'signataire','qualite_sign',
+        'date_ex_du','date_ex_au','date_ex_clos','date_arrete','date_signature',
+        'exercice_prec_clos','duree_prec','duree_mois',
+        'forme_jur_code','regime_code','pays_siege_code',
+        'nb_etablissements','nb_etab_compta','premiere_annee',
+        'code_activite_r2','ca_activite','type_controle',
+        'activite_desc_r2',
+        'banque1_nom', 'banque1_cpt',
+        'banque2_nom', 'banque2_cpt',
+        'banque3_nom', 'banque3_cpt',
+        'dir_nom', 'dir_nat', 'dir_qual', 'dir_ifu', 'dir_adr',
+        'ca1_nom','ca1_str', 'ca1_qual', 'ca1_adr',
+    ]
 
     def __init__(self):
         super().__init__()
@@ -2041,7 +2086,8 @@ class LiasseApp(tk.Tk):
         style.map('TCombobox', fieldbackground=[('readonly', self.C['input'])],
                   foreground=[('readonly', self.C['text'])])
 
-        # En-tête
+        # En-tête — bandeau plein bleu, restauré à l'identique de la version
+        # d'origine (2026-08-27).
         hdr = tk.Frame(self, bg=self.C['blue'], height=58)
         hdr.pack(fill='x')
         hdr.pack_propagate(False)
@@ -2058,7 +2104,6 @@ class LiasseApp(tk.Tk):
 
         self._tab_fichiers(nb)
         self._tab_entreprise(nb)
-        self._tab_exercice(nb)
         self._tab_lancer(nb)
         self._tab_historique(nb)
 
@@ -2182,13 +2227,18 @@ class LiasseApp(tk.Tk):
             messagebox.showinfo("Charger", f"✅ Profil de '{data.get('denomination')}' chargé.")
 
     def _vider_champs_entreprise(self):
-        """Vide tous les champs et remet les placeholders."""
-        for k, var in self._vars.items():
+        """Vide les champs ENTREPRISE et remet les placeholders.
+
+        Corrigé le 2026-08-27 : bouclait avant sur self._vars.items() en
+        entier, donc effaçait aussi 'ohada'/'dgi_vierge'/'dgi_sortie'
+        (mêmes StringVars partagées que l'onglet Fichiers) — charger un
+        profil enregistré réinitialisait silencieusement les fichiers déjà
+        sélectionnés. Scope maintenant limité à CHAMPS_ENTREPRISE."""
+        for k in self.CHAMPS_ENTREPRISE:
+            if k not in self._vars:
+                continue
             ph = self._placeholders.get(k, "")
-            var.set(ph)
-            # Tenter de remettre la couleur muted si c'est un Entry
-            # (Note: l'accès aux widgets individuels n'est pas stocké, 
-            # mais le focusout gérera ça au prochain clic)
+            self._vars[k].set(ph)
 
     def _sauvegarder_entreprise(self):
         """Enregistre ou modifie l'entreprise actuelle dans la base JSON."""
@@ -2243,26 +2293,8 @@ class LiasseApp(tk.Tk):
 
     def _lire_infos_filtrees(self) -> dict:
         """Lit les infos de l'UI en ignorant les placeholders."""
-        champs = ['denomination','sigle','adresse','ifu','centre_depot',
-                  'telephone','email','ville','bp','code_postal',
-                  'greffe','num_rc','num_repertoire','num_importateur',
-                  'num_caisse','code_activite','activite_desc',
-                  'contact_nom','contact_adr','contact_tel','contact_email','contact_qualite',
-                  'comptable_nom','comptable_adr','comptable_tel','comptable_email',
-                  'approbation_ag', 'signataire','qualite_sign',
-                  'date_ex_du','date_ex_au','date_ex_clos','date_arrete','date_signature',
-                  'exercice_prec_clos','duree_prec','duree_mois',
-                  'forme_jur_code','regime_code','pays_siege_code',
-                  'nb_etablissements','nb_etab_compta','premiere_annee',
-                  'code_activite_r2','ca_activite','type_controle',
-                  'activite_desc_r2',
-                  'banque1_nom', 'banque1_cpt',
-                  'banque2_nom', 'banque2_cpt',
-                  'banque3_nom', 'banque3_cpt',
-                  'dir_nom', 'dir_nat', 'dir_qual', 'dir_ifu', 'dir_adr',
-                  'ca1_nom','ca1_str', 'ca1_qual', 'ca1_adr']
         res = {}
-        for k in champs:
+        for k in self.CHAMPS_ENTREPRISE:
             if k not in self._vars: continue
             v = self._vars[k].get().strip()
             ph = self._placeholders.get(k)
@@ -2293,14 +2325,15 @@ class LiasseApp(tk.Tk):
         c3 = self._card(p, "Fichier de sortie (.xlsm)")
         self._browse_entry(c3, 'dgi_sortie', xlm, 0, "Enregistrer sous :", save=True)
 
-        c4 = self._card(p, "📥  Import depuis un ancien fichier DGI rempli (optionnel)")
-        tk.Label(c4, text="Pré-remplit les informations entreprise depuis un exercice précédent.",
+        # Carte compacte, un seul bouton (clic → sélection + import direct) —
+        # repris de la présentation Stitch que Salim a préférée, 2026-08-27.
+        c4 = self._card(p, "💡  Astuce")
+        tk.Label(c4, text="Vous avez déjà rempli une déclaration l'an dernier ?",
                  bg=self.C['surface'], fg=self.C['muted'],
-                 font=('Segoe UI',9), wraplength=700).grid(row=0,column=0,columnspan=3,sticky='w')
-        self._browse_entry(c4, 'dgi_ancien', xlm, 1, "Ancien fichier DGI :")
-        tk.Button(c4, text="Importer les infos →", command=self._importer_ancien,
-                  bg=self.C['green'], fg='white', font=('Segoe UI',9,'bold'),
-                  relief='flat', padx=10, pady=4).grid(row=2, column=1, sticky='w', pady=6)
+                 font=('Segoe UI',9), wraplength=700).grid(row=0, column=0, sticky='w', pady=(0,8))
+        tk.Button(c4, text="Importer les informations →", command=self._importer_ancien,
+                  bg=self.C['blue'], fg='white', font=('Segoe UI',9,'bold'),
+                  relief='flat', padx=10, pady=6).grid(row=1, column=0, sticky='w')
 
     def _tab_entreprise(self, nb):
         p = self._scrollable(nb, "  🏢 Entreprise  ")
@@ -2326,6 +2359,26 @@ class LiasseApp(tk.Tk):
         ]:
             tk.Button(btn_grid, text=txt, command=cmd, bg=bg, fg='white',
                       font=('Segoe UI',9,'bold'), relief='flat', padx=10, pady=4).pack(side='left', padx=5)
+
+        # --- EXERCICE FISCAL (fusionné depuis l'ancien onglet Exercice) ---
+        annee = str(dt.datetime.now().year)
+        prec  = str(dt.datetime.now().year - 1)
+        c_ex = self._card(p, "Exercice fiscal — FICHE R1")
+        self._champ(c_ex, "Date début exercice *", 'date_ex_du',  0,
+                    f"EX: 01/01/{annee}", required=True)
+        self._champ(c_ex, "Date fin exercice *",   'date_ex_au',  1,
+                    f"EX: 31/12/{annee}", required=True)
+        self._champ(c_ex, "Date exercice clos (GARDE)", 'date_ex_clos', 2,
+                    f"EX: 31/12/{annee}")
+        self._champ(c_ex, "Date arrêté des comptes", 'date_arrete', 3,
+                    f"EX: 31/12/{annee}")
+        self._champ(c_ex, "Durée exercice courant (mois)",           'duree_mois',  4, "EX: 12")
+        self._champ(c_ex, "Exercice précédent clos le (ou NEANT)", 'exercice_prec_clos', 5,
+                    f"EX: 31/12/{prec}")
+        self._champ(c_ex, "Durée exercice précédent (mois)",       'duree_prec', 6, "EX: 12")
+        tk.Label(c_ex, text="Format des dates : JJ/MM/AAAA (EX: 31/12/2025).",
+                 bg=self.C['surface'], fg=self.C['muted'],
+                 font=('Segoe UI',8,'italic')).grid(row=7, column=0, columnspan=2, sticky='w', pady=(6,0))
 
         # --- CHAMPS ---
         c = self._card(p, "Identification — GARDE")
@@ -2404,60 +2457,34 @@ class LiasseApp(tk.Tk):
         self._champ(c5b, "Désignation précise de l'activité", 'activite_desc_r2', 1, width=55)
         self._champ(c5b, "CA HT ou VA (montant)",             'ca_activite',      2)
 
-    def _tab_exercice(self, nb):
-        p = self._scrollable(nb, "  📅 Exercice  ")
-        annee = str(dt.datetime.now().year)
-        prec  = str(dt.datetime.now().year - 1)
-
-        c = self._card(p, "Exercice courant — FICHE R1", pady_top=18)
-        self._champ(c, "Date début exercice *", 'date_ex_du',  0,
-                    f"EX: 01/01/{annee}", required=True)
-        self._champ(c, "Date fin exercice *",   'date_ex_au',  1,
-                    f"EX: 31/12/{annee}", required=True)
-        self._champ(c, "Date exercice clos (GARDE)", 'date_ex_clos', 2,
-                    f"EX: 31/12/{annee}")
-        self._champ(c, "Date arrêté des comptes", 'date_arrete', 3,
-                    f"EX: 31/12/{annee}")
-        self._champ(c, "Durée exercice courant (mois)",           'duree_mois',  4, "EX: 12")
-
-        c2 = self._card(p, "Exercice précédent")
-        self._champ(c2, "Exercice précédent clos le (ou NEANT)", 'exercice_prec_clos', 0,
-                    f"EX: 31/12/{prec}")
-        self._champ(c2, "Durée exercice précédent (mois)",       'duree_prec', 1, "EX: 12")
-
-        info = self._card(p, "ℹ  Format des dates")
-        tk.Label(info, text="Entrez les dates au format JJ/MM/AAAA (EX: 31/12/2025).\n",
-                 bg=self.C['surface'], fg=self.C['muted'],
-                 font=('Segoe UI',9), justify='left').pack(anchor='w')
-
     def _tab_lancer(self, nb):
         p = self._scrollable(nb, "  ▶ Lancer  ")
 
-        # Options
-        c = self._card(p, "Options", pady_top=18)
-        self._var_backup    = tk.BooleanVar(value=True)
-        self._var_entreprise= tk.BooleanVar(value=True)
-        self._var_financier = tk.BooleanVar(value=True)
-        for var, txt in [
-            (self._var_backup,     "Créer une sauvegarde automatique avant modification"),
-            (self._var_entreprise, "Remplir les informations entreprise (GARDE, FICHE R1, Export XML)"),
-            (self._var_financier,  "Remplir les données financières (BILAN, RÉSULTAT, TFT, NOTES)"),
-        ]:
-            tk.Checkbutton(c, text=txt, variable=var,
-                           bg=self.C['surface'], fg=self.C['text'],
-                           selectcolor=self.C['input'], activebackground=self.C['surface'],
-                           font=('Segoe UI',9)).pack(anchor='w', pady=1)
+        # Sauvegarde, infos entreprise et données financières sont toujours
+        # actives — ce n'était jamais un vrai choix pour le comptable, juste
+        # une décision technique qu'on lui déléguait sans raison (retiré le
+        # 2026-08-26, cf. revue de design). Voir _lancer() : les 3 paramètres
+        # sont passés en dur à run_import().
+        c = self._card(p, "Prêt à générer votre liasse", pady_top=18)
+        tk.Label(c, text="La sauvegarde de sécurité et le remplissage complet "
+                          "(informations entreprise + données financières) sont "
+                          "automatiques — rien à choisir.",
+                 bg=self.C['surface'], fg=self.C['muted'], font=('Segoe UI',9),
+                 wraplength=760, justify='left').pack(anchor='w')
 
         # Bouton
-        btn = tk.Button(p, text="▶  LANCER L'IMPORT",
+        btn = tk.Button(p, text="▶  Générer ma liasse fiscale",
                         command=self._lancer,
-                        bg=self.C['green'], fg='white', activebackground='#15803D',
+                        bg=self.C['blue'], fg='white', activebackground='#1739A6',
                         font=('Segoe UI',13,'bold'), relief='flat',
                         cursor='hand2', pady=12)
         btn.pack(fill='x', padx=18, pady=(4,10))
         self.btn_run = btn
 
-        # Barre de progression : Infos → Financier → Vérifications → Sauvegarde
+        # Indicateur de progression — un état calme "en cours", jamais un
+        # journal technique en avant-scène (cf. revue de design 2026-08-26 :
+        # ce vocabulaire décrédibilise l'outil face au client, qui n'a pas à
+        # comprendre ni corriger des limites de notre mapping automatique).
         prog_f = tk.Frame(p, bg=self.C['bg'])
         prog_f.pack(fill='x', padx=18, pady=(0,8))
         self._var_progress_label = tk.StringVar(value="")
@@ -2469,26 +2496,7 @@ class LiasseApp(tk.Tk):
         self.progress_bar = ttk.Progressbar(prog_f, style='Import.Horizontal.TProgressbar',
                                              orient='horizontal', mode='determinate',
                                              maximum=4, value=0)
-        self.progress_bar.pack(fill='x', pady=(2,0))
-
-        # Journal
-        tk.Label(p, text="Journal d'exécution", bg=self.C['bg'], fg=self.C['accent'],
-                 font=('Segoe UI',10,'bold')).pack(anchor='w', padx=18, pady=(6,3))
-        log_f = tk.Frame(p, bg=self.C['bg'])
-        log_f.pack(fill='both', expand=True, padx=18, pady=(0,16))
-        self.log_w = tk.Text(log_f, bg='#0D1117', fg=self.C['text'],
-                             font=('Consolas',9), relief='flat',
-                             highlightbackground=self.C['border'], highlightthickness=1,
-                             wrap='word', height=18, state='disabled')
-        self.log_w.pack(side='left', fill='both', expand=True)
-        sb2 = ttk.Scrollbar(log_f, command=self.log_w.yview)
-        sb2.pack(side='right', fill='y')
-        self.log_w.configure(yscrollcommand=sb2.set)
-        self.log_w.tag_config('ok',   foreground='#4ADE80')
-        self.log_w.tag_config('err',  foreground='#F87171')
-        self.log_w.tag_config('warn', foreground='#FCD34D')
-        self.log_w.tag_config('head', foreground=self.C['accent'],
-                              font=('Consolas',9,'bold'))
+        self.progress_bar.pack(fill='x', pady=(2,12))
 
     def _tab_historique(self, nb):
         p = self._scrollable(nb, "  🕘 Historique  ")
@@ -2506,12 +2514,15 @@ class LiasseApp(tk.Tk):
         style.configure('Historique.Treeview.Heading',
                         background=self.C['surface'], foreground=self.C['accent'])
 
-        cols = ('date','entreprise','ifu','statut','resume','hash')
+        # Empreinte SHA-256 retirée de l'affichage (2026-08-27) — reste
+        # calculée et stockée dans l'historique JSON pour l'audit interne
+        # (infalsifiabilité), simplement plus montrée au comptable.
+        cols = ('date','entreprise','ifu','statut','resume')
         self._tv_historique = ttk.Treeview(p, columns=cols, show='headings',
                                             style='Historique.Treeview', height=18)
         for col, txt, w in [
-            ('date','Date',140), ('entreprise','Entreprise',180), ('ifu','IFU',110),
-            ('statut','Statut',80), ('resume','Résumé',260), ('hash','Empreinte',110),
+            ('date','Date',140), ('entreprise','Entreprise',200), ('ifu','IFU',120),
+            ('statut','Statut',90), ('resume','Résumé',320),
         ]:
             self._tv_historique.heading(col, text=txt)
             self._tv_historique.column(col, width=w, anchor='w')
@@ -2523,15 +2534,15 @@ class LiasseApp(tk.Tk):
 
     # ── Logique UI ────────────────────────────────────────────────────────────
     def _log(self, msg: str):
-        tag = ('ok'   if any(x in msg for x in ['✅','OK','ok']) else
-               'err'  if any(x in msg for x in ['❌','ERREUR','Error']) else
-               'warn' if any(x in msg for x in ['⚠️','non trouvée','introuvable']) else
-               'head' if '──' in msg or '==' in msg else '')
-        self.log_w.configure(state='normal')
-        self.log_w.insert('end', msg + '\n', tag)
-        self.log_w.see('end')
-        self.log_w.configure(state='disabled')
-        self.update_idletasks()
+        """No-op (2026-08-27, sur demande explicite) : ni affiché dans
+        l'interface, ni écrit dans un fichier — aucune trace technique.
+        Conservé comme point d'entrée unique car run_import() et les
+        mappers appellent log_fn=self._log tout au long de l'import ;
+        supprimer la méthode obligerait à modifier tous ces appels pour
+        un gain nul. NON_VERIFIABLE/ANOMALIE des contrôles Sprint 3
+        restent disponibles autrement si besoin futur (cf. PLAN_PRODUCTION.md),
+        juste plus via ce canal."""
+        pass
 
     def _set_progress(self, etape: int, libelle: str = ''):
         self.progress_bar['value'] = etape
@@ -2543,13 +2554,11 @@ class LiasseApp(tk.Tk):
         for item in self._tv_historique.get_children():
             self._tv_historique.delete(item)
         for entree in charger_historique():
-            h = entree.get('hash_sha256')
             self._tv_historique.insert('', 'end', values=(
                 entree.get('date',''), entree.get('entreprise',''),
                 entree.get('ifu',''),
                 'Succès' if entree.get('statut') == 'succes' else 'Échec',
                 entree.get('resume',''),
-                (h[:12] + '…') if h else '—',
             ), tags=(entree.get('statut',''),))
 
     def _enregistrer_historique(self, infos: dict, succes: bool, resume: str, chemin_sortie: str = None):
@@ -2568,11 +2577,16 @@ class LiasseApp(tk.Tk):
         self.after(0, self._maj_historique)
 
     def _importer_ancien(self):
-        f = self._vars.get('dgi_ancien', tk.StringVar()).get().strip()
-        if not f or not os.path.exists(f):
-            messagebox.showwarning("Fichier", "Sélectionnez d'abord un ancien fichier DGI.")
+        # Un seul bouton : ouvre le sélecteur puis importe directement,
+        # au lieu d'un champ de chemin séparé + un bouton (repris de la
+        # présentation Stitch que Salim a préférée, 2026-08-27).
+        f = filedialog.askopenfilename(
+            title="Choisir un ancien fichier DGI rempli",
+            filetypes=[("Excel Macro","*.xlsm"),("Tous","*.*")],
+        )
+        if not f:
             return
-        
+
         try:
             # On utilise openpyxl (déjà importé) pour lire le fichier sans ouvrir Excel
             # C'est beaucoup plus robuste et rapide.
@@ -2622,7 +2636,7 @@ class LiasseApp(tk.Tk):
                     if b_cpt: self._vars[f'banque{i}_cpt'].set(b_cpt)
 
             wb.close()
-            messagebox.showinfo("Import", "✅ Informations entreprise importées.\nVérifiez les dates dans l'onglet Exercice.")
+            messagebox.showinfo("Import", "✅ Informations entreprise importées.\nVérifiez les dates dans l'onglet Entreprise.")
             self.notebook.select(1)
 
         except Exception as e:
@@ -2650,20 +2664,19 @@ class LiasseApp(tk.Tk):
              if not messagebox.askyesno("Attention", "L'IFU n'est pas renseigné. Voulez-vous continuer quand même ?"):
                  return
 
-        self.notebook.select(3)
-        self.log_w.configure(state='normal')
-        self.log_w.delete('1.0','end')
-        self.log_w.configure(state='disabled')
         self._set_progress(0, "")
-        self.btn_run.config(state='disabled', text="⏳ Import en cours…")
+        self.btn_run.config(state='disabled', text="⏳ Génération en cours…")
 
         def run():
             try:
                 resultat = run_import(
                     ohada, dgi, out, infos,
-                    faire_backup    = self._var_backup.get(),
-                    faire_entreprise= self._var_entreprise.get(),
-                    faire_financier = self._var_financier.get(),
+                    # Sauvegarde, infos entreprise et données financières
+                    # sont toujours actives — plus de choix exposé à
+                    # l'utilisateur (cf. _tab_lancer, revue du 2026-08-26).
+                    faire_backup    = True,
+                    faire_entreprise= True,
+                    faire_financier = True,
                     log_fn          = self._log,
                     progress_fn     = lambda etape, libelle: self.after(0, self._set_progress, etape, libelle),
                 )
@@ -2674,7 +2687,7 @@ class LiasseApp(tk.Tk):
                 else:
                     self._enregistrer_historique(infos, True, os.path.basename(out), chemin_sortie=out)
                     self.after(0, lambda: messagebox.showinfo(
-                        "Terminé", f"✅ Import terminé !\n\n{out}"))
+                        "Terminé", f"✅ Votre liasse fiscale est prête.\n\n{out}"))
             except Exception as e:
                 self._log(f"❌ ERREUR : {e}")
                 import traceback; self._log(traceback.format_exc())
@@ -2682,7 +2695,7 @@ class LiasseApp(tk.Tk):
                 self.after(0, lambda: messagebox.showerror("Erreur", str(e)))
             finally:
                 self.after(0, lambda: self.btn_run.config(
-                    state='normal', text="▶  LANCER L'IMPORT"))
+                    state='normal', text="▶  Générer ma liasse fiscale"))
 
         threading.Thread(target=run, daemon=True).start()
 
