@@ -1969,9 +1969,44 @@ CODE_TO_REGIME = {v: k for k, v in REGIMES_FISCAUX_CODES.items()}
 CODE_TO_PAYS = {v: k for k, v in PAYS_CODES.items()}
 CODE_TO_ACTIVITE = {v: k for k, v in CODES_ACTIVITE_MAP.items()}
 
-PROFIL_FILE = Path(os.path.expanduser("~")) / ".liasse_ohada_db.json"
-HISTORIQUE_FILE = Path(os.path.expanduser("~")) / ".liasse_ohada_historique.json"
+# Emplacement standard Windows pour les données d'une app installée
+# (accessible en écriture sans droits admin, séparé du dossier
+# d'installation) — déplacé le 2026-08-27 depuis la racine du profil
+# utilisateur (~/.liasse_ohada_*.json), qui n'est pas la convention
+# Windows et laissait des fichiers "cachés" par convention Unix (préfixe
+# ".") mais bien visibles à la racine du dossier personnel sous Windows.
+DOSSIER_DONNEES = Path(os.getenv('APPDATA') or os.path.expanduser("~")) / "easyOHADA"
+PROFIL_FILE = DOSSIER_DONNEES / "profils.json"
+HISTORIQUE_FILE = DOSSIER_DONNEES / "historique.json"
 HISTORIQUE_MAX = 200
+
+# Anciens emplacements, conservés uniquement pour la migration automatique
+# une fois vers le nouvel emplacement — jamais supprimés ni réécrits.
+_ANCIEN_PROFIL_FILE = Path(os.path.expanduser("~")) / ".liasse_ohada_db.json"
+_ANCIEN_HISTORIQUE_FILE = Path(os.path.expanduser("~")) / ".liasse_ohada_historique.json"
+
+
+def _migrer_donnees_appdata() -> bool:
+    """Copie les anciens fichiers (racine du profil) vers %APPDATA%\\easyOHADA\\
+    si les nouveaux n'existent pas encore. Ne supprime jamais les anciens
+    fichiers (aucune perte possible même si la migration échoue à mi-chemin).
+    Retourne True si au moins un fichier a été migré (pour un message
+    ponctuel à l'utilisateur, cf. LiasseApp.__init__)."""
+    try:
+        DOSSIER_DONNEES.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        return False
+    migre = False
+    for ancien, nouveau in ((_ANCIEN_PROFIL_FILE, PROFIL_FILE),
+                             (_ANCIEN_HISTORIQUE_FILE, HISTORIQUE_FILE)):
+        if ancien.exists() and not nouveau.exists():
+            try:
+                shutil.copy2(ancien, nouveau)
+                migre = True
+            except Exception:
+                pass
+    return migre
+
 
 def charger_profils() -> dict:
     """Charge la base de données des entreprises {ifu: data}."""
@@ -1985,6 +2020,7 @@ def charger_profils() -> dict:
 
 def sauvegarder_profils(db: dict):
     """Sauvegarde la base de données complète."""
+    DOSSIER_DONNEES.mkdir(parents=True, exist_ok=True)
     with open(PROFIL_FILE, 'w', encoding='utf-8') as f:
         json.dump(db, f, ensure_ascii=False, indent=2)
 
@@ -2003,6 +2039,7 @@ def ajouter_historique(entree: dict):
     hist = charger_historique()
     hist.insert(0, entree)
     hist = hist[:HISTORIQUE_MAX]
+    DOSSIER_DONNEES.mkdir(parents=True, exist_ok=True)
     with open(HISTORIQUE_FILE, 'w', encoding='utf-8') as f:
         json.dump(hist, f, ensure_ascii=False, indent=2)
 
@@ -2057,6 +2094,13 @@ class LiasseApp(tk.Tk):
 
     def __init__(self):
         super().__init__()
+        if _migrer_donnees_appdata():
+            messagebox.showinfo(
+                "Mise à jour",
+                "Vos profils entreprise et votre historique ont été déplacés "
+                "vers un nouvel emplacement standard :\n\n"
+                f"{DOSSIER_DONNEES}\n\n"
+                "Rien n'a été perdu.")
         self.db_profils = charger_profils()
         self.title("easyOHADA — DGI Bénin")
         self.geometry("960x820")
@@ -2521,7 +2565,7 @@ class LiasseApp(tk.Tk):
         self._tv_historique = ttk.Treeview(p, columns=cols, show='headings',
                                             style='Historique.Treeview', height=18)
         for col, txt, w in [
-            ('date','Date',140), ('entreprise','Entreprise',200), ('ifu','IFU',120),
+            ('date','Date',150), ('entreprise','Entreprise',200), ('ifu','IFU',120),
             ('statut','Statut',90), ('resume','Résumé',320),
         ]:
             self._tv_historique.heading(col, text=txt)
@@ -2563,7 +2607,11 @@ class LiasseApp(tk.Tk):
 
     def _enregistrer_historique(self, infos: dict, succes: bool, resume: str, chemin_sortie: str = None):
         entree = {
-            'date': dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            # Format JJ/MM/AAAA HH:MM (cohérent avec le reste de l'app) —
+            # l'heure est nécessaire pour distinguer plusieurs imports le
+            # même jour, maintenant que l'empreinte SHA-256 n'est plus
+            # affichée dans l'historique (2026-08-27).
+            'date': dt.datetime.now().strftime('%d/%m/%Y %H:%M'),
             'ifu': infos.get('ifu') or '',
             'entreprise': infos.get('denomination') or '',
             'statut': 'succes' if succes else 'echec',
