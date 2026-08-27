@@ -6,6 +6,9 @@ venv/
 .mypy_cache/
 *.log
 
+# Artefacts de build (régénérés par pip install -e . / setuptools)
+src/easyohada.egg-info/
+
 uv.lock
 
 # Fichiers hors-sujet (autre projet), ne jamais proposer au commit
