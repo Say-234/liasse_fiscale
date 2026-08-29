@@ -183,13 +183,29 @@ def parse_date_utilisateur(s: str):
             continue
     return None
 
+def _dossier_application() -> Path:
+    """Dossier de base de l'application — celui où se trouvent
+    mappings/dgi_bj_2024.json et src/, en exécution normale (python
+    easyOHADA.py) comme une fois empaqueté par PyInstaller (--onedir).
+
+    __file__ n'est pas fiable une fois gelé (bootloader PyInstaller) ;
+    sys._MEIPASS, lui, pointe toujours vers l'endroit réel où les
+    fichiers ajoutés via --add-data ont été placés — que PyInstaller les
+    ait mis directement à côté de l'exécutable ou dans un sous-dossier
+    interne (_internal/ depuis PyInstaller 6.x), peu importe : _MEIPASS
+    abstrait ce détail."""
+    if getattr(sys, 'frozen', False):
+        return Path(getattr(sys, '_MEIPASS', Path(sys.executable).resolve().parent))
+    return Path(__file__).resolve().parent
+
+
 def charger_schema_dgi(log_fn=print):
     """
     Charge le schéma DGI depuis le fichier JSON dgi_bj_2024.json.
     """
     try:
         import sys
-        script_dir = Path(__file__).resolve().parent
+        script_dir = _dossier_application()
         src_dir = script_dir / "src"
         if str(src_dir) not in sys.path:
             sys.path.insert(0, str(src_dir))
@@ -521,8 +537,11 @@ def num(rows, row_i, col_i, default=None):
 def _assurer_src_sur_path():
     """Ajoute src/ à sys.path si besoin (cf. charger_schema_dgi) pour que
     le package easyohada soit importable même hors installation éditable
-    (ex. exécutable packagé Sprint 4)."""
-    script_dir = Path(__file__).resolve().parent
+    (ex. exécutable packagé). Sans effet une fois gelé par PyInstaller :
+    le package easyohada est alors déjà importable via son propre
+    mécanisme d'import (analysé statiquement, inclus dans le bundle),
+    aucun dossier src/ réel n'existe à côté de l'exécutable."""
+    script_dir = _dossier_application()
     src_dir = script_dir / "src"
     if str(src_dir) not in sys.path:
         sys.path.insert(0, str(src_dir))
@@ -805,7 +824,12 @@ def mapper_resultat(ohada: dict, wb_dgi_com, log_fn, journal_appariement=None):
 # ─────────────────────────────────────────────────────────────────────────────
 
 SIGNES_TFT = {
-    "FA":"+","FB":"-","FC":"-","FD":"inv","FE":"as_is",
+    # FA (CAFG) : coercition '+' retirée (2026-08-27) — même principe que
+    # NOTE 34 Capitaux propres/flux de trésorerie : c'est un résultat net
+    # calculé, qui peut légitimement être négatif, pas une transaction à
+    # sens unique. FB-FQ restent coercés à raison : décaissements/
+    # encaissements structurellement toujours positifs par nature.
+    "FA":"","FB":"-","FC":"-","FD":"inv","FE":"as_is",
     "FF":"-","FG":"-","FH":"-","FI":"+","FJ":"+",
     "FK":"+","FL":"+","FM":"-","FN":"-",
     "FO":"+","FP":"+","FQ":"-"
