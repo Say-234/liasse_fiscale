@@ -1421,6 +1421,59 @@ def remplir_infos_entreprise(wb_dgi_com, infos: dict, log_fn):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CONTRÔLE PRÉVENTIF — DOSSIER D'ENREGISTREMENT EXCEL PAR DÉFAUT
+# ─────────────────────────────────────────────────────────────────────────────
+# Fonction autonome, PAS appelée depuis run_import() ni depuis l'IHM pour
+# l'instant (même prudence que les contrôles Sprint 3 avant leur branchement :
+# écrite et testable isolément d'abord). Diagnostiquée le 2026-08-29 : le
+# bouton "Générer XML" du template DGI (macro VBA fournie par la DGI, hors de
+# notre code) enregistre le XML dans Application.DefaultFilePath — un réglage
+# Excel global à l'application, indépendant du classeur ouvert. Si ce dossier
+# n'existe plus sur la machine, la macro plante avec une erreur technique
+# (-2147024893 / chemin d'accès introuvable) que l'utilisateur voit dans
+# Excel, après la fermeture de notre application — donc invisible pour nous.
+# Détail complet du diagnostic : PLAN_PRODUCTION.md.
+
+def controler_dossier_enregistrement_excel() -> dict:
+    """
+    Vérifie qu'Application.DefaultFilePath (le dossier d'enregistrement par
+    défaut d'Excel) existe réellement sur la machine.
+
+    Retourne {'ok': bool, 'dossier': str, 'message': str}. 'message' est un
+    texte prêt à afficher à l'utilisateur final si 'ok' est False — sans
+    jargon technique (pas de code d'erreur, pas de nom de macro).
+    """
+    if not HAS_WIN32:
+        return {'ok': True, 'dossier': '', 'message': ''}
+
+    pythoncom.CoInitialize()
+    xl = None
+    try:
+        xl = win32com.client.DispatchEx("Excel.Application")
+        xl.Visible = False
+        dossier = xl.DefaultFilePath
+    finally:
+        if xl is not None:
+            xl.Quit()
+
+    if os.path.isdir(dossier):
+        return {'ok': True, 'dossier': dossier, 'message': ''}
+
+    return {
+        'ok': False,
+        'dossier': dossier,
+        'message': (
+            "Avant de générer le XML dans Excel, vérifiez que votre "
+            "dossier d'enregistrement par défaut existe : dans Excel, "
+            "allez dans Fichier > Options > Enregistrement, et assurez-"
+            "vous que le champ « Emplacement de fichier local par défaut » "
+            "pointe vers un dossier qui existe bien sur votre ordinateur "
+            "(par exemple votre dossier Documents)."
+        ),
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # VÉRIFICATION DE COHÉRENCE
 # ─────────────────────────────────────────────────────────────────────────────
 

@@ -420,6 +420,115 @@ la fonction évolue un jour — hors scope Sprint 3.
 
 ---
 
+### Bouton « Générer XML » du template DGI — bug DefaultFilePath (diagnostiqué le 2026-08-29)
+
+**Symptôme rapporté par Salim** : en cliquant sur « Générer XML » dans
+Excel (bouton du template DGI, pas de notre app), après quelques minutes
+d'attente, erreur VBA `-2147024893 (80070003) : Le chemin d'accès
+spécifié est introuvable.`
+
+**Cause exacte, confirmée par extraction du code VBA** (`oletools`, module
+`module_etats_financiers_1.bas`, macro `GenererXML`) :
+```vba
+Repertoire = Application.DefaultFilePath
+NomFichier = "NO-" & ... & Format(Now, "ddmmyyyy-hhnnss") & ".xml"
+xmlDoc.Save Repertoire & Application.PathSeparator & NomFichier
+```
+`Application.DefaultFilePath` est le réglage **global à Excel**
+« Emplacement de fichier local par défaut » (Fichier > Options >
+Enregistrement) — indépendant du classeur ouvert, jamais écrit par notre
+app. Si ce dossier n'existe plus sur la machine de l'utilisateur (dossier
+supprimé/renommé, lecteur ou OneDrive déconnecté), `xmlDoc.Save` échoue
+avec exactement cette erreur.
+
+**Reproduction et preuve** (démarche complète, avant de conclure) :
+1. Testé d'abord sur `samples/DGI-Etats-Financiers-BJ.xlsm` **vierge** :
+   pas de crash — mais parce que la macro vérifie IFU/exercice en tout
+   début (`Exit Sub` si absents) et sort donc *avant* d'atteindre le code
+   fautif, pas parce que le chemin est correct. Un faux négatif à ne pas
+   confondre avec « le template est sain sur données vides ».
+2. Testé ensuite sur une sortie **complète et réaliste** générée par
+   `run_import()` (infos entreprise + IFU valide + données financières) :
+   la macro va au bout (~9,6 min, cohérent avec « quelques minutes »)
+   puis échoue avec le **même message et le même HRESULT** que Salim.
+3. Vérifié directement `Application.DefaultFilePath` sur la machine de
+   dev via COM : valait `D:\jjjjjj\EN 2026\marché en attente de
+   signature.xlsx` (résidu d'un ancien "Enregistrer sous", pas un
+   dossier) — confirmé inexistant sur disque.
+
+**Conclusion** : défaut de conception préexistant du template DGI
+(dépendance à un réglage Excel global fragile au lieu du dossier du
+fichier ou d'une boîte de dialogue), déclenché par un réglage cassé côté
+poste utilisateur — **indépendant de notre code Python**, aucune donnée
+que nous écrivons n'est en cause. Décision : ne pas modifier le template
+DGI.
+
+**Comment diagnostiquer si un futur utilisateur rapporte le même
+symptôme** : demander de vérifier Fichier > Options > Enregistrement >
+« Emplacement de fichier local par défaut » dans Excel — si ce dossier
+n'existe pas ou n'est pas accessible (lecteur externe, chemin déplacé,
+OneDrive déconnecté), c'est la cause. Pas besoin de ré-instrumenter la
+macro à chaque fois : la fonction `controler_dossier_enregistrement_excel()`
+(`easyOHADA.py`, section « CONTRÔLE PRÉVENTIF ») rejoue ce diagnostic par
+COM en quelques lignes — pas câblée dans le flux principal pour l'instant
+(cf. section suivante), mais appelable directement depuis un interpréteur
+Python pour un diagnostic ponctuel.
+
+**Correctif utilisateur** (aucun changement de code requis) : dans Excel,
+Fichier > Options > Enregistrement > « Emplacement de fichier local par
+défaut » → indiquer un dossier qui existe réellement (ex. Documents).
+
+**Contrôle préventif ajouté côté app (2026-08-29)** :
+`controler_dossier_enregistrement_excel()` dans `easyOHADA.py` — lit
+`Application.DefaultFilePath` via COM et vérifie son existence, retourne
+un message clair et actionnable (pas de jargon technique) si le dossier
+n'existe pas. **Volontairement pas appelée depuis `run_import()` ni
+depuis l'IHM** — même prudence que les contrôles Sprint 3 avant leur
+branchement : écrite et testée isolément d'abord, décision de l'intégrer
+(et où : avant le remplissage ? un bouton dédié après ? un rappel dans le
+message de succès final ?) à prendre séparément.
+
+---
+
+### Pièges connus côté template DGI — inventaire (audit `vba_dump.txt`, 2026-08-29)
+
+Lecture complète des ~945 lignes de code VBA extraites du template
+(`oletools`, toutes les feuilles/modules — la grande majorité des
+`Feuil*.cls` sont vides). Objectif : repérer d'autres dépendances
+fragiles du même type que `DefaultFilePath`, **sans modifier le
+template**. Trois modules contiennent du code réel :
+`module_etats_financiers_1/2/3.bas`.
+
+| # | Piège | Où | Détail |
+|---|-------|-----|--------|
+| 1 | **`Application.DefaultFilePath`** | `GenererXML`, ligne ~418 | Voir section ci-dessus. Seul cas qui produit une **erreur technique brute** (HRESULT) plutôt qu'un message métier lisible — le seul des 4 qui mérite un contrôle préventif côté app. |
+| 2 | **Validation stricte "montant"/"taux" non numérique** | `GetValeur()`, ligne ~641-647 | Si une cellule dont le code de champ contient `montant` ou `taux` n'est pas numérique (texte résiduel, erreur de formule `#REF!`/`#DIV/0!`, cellule vide selon le champ), la macro affiche `MsgBox` puis appelle **`End`** (arrêt total et immédiat de l'exécution VBA, pas juste `Exit Sub`). Le message identifie l'adresse de cellule et l'onglet — lisible par l'utilisateur, contrairement au piège n°1. Notre app écrit énormément de champs "montant" (tous les tableaux financiers) : un risque théorique si un mapping produit un jour une valeur non numérique dans une cellule "montant". |
+| 3 | **Validation stricte "text" > 500 caractères** | `GetValeur()`, ligne ~659-662 | Même mécanisme (`MsgBox` + `End`) si un champ de type "text" dépasse 500 caractères. S'applique aux champs texte libres qu'on écrit (ex. `activite_desc`, `adresse`, noms de contacts) — peu probable en pratique (saisie utilisateur courte) mais même famille de piège que #2. |
+| 4 | **IFU / exercice obligatoires** | `GenererXML`, ligne ~360-374 | Déjà rencontré lors du diagnostic (`MsgBox` + `Exit Sub`, pas `End`). Message clair, déjà géré côté utilisateur normalement puisqu'on écrit toujours l'IFU dans `Export XML!G11` quand il est renseigné dans l'app — mentionné ici pour complétude de l'inventaire, pas un piège nouveau. |
+
+**Non retenus comme pièges** (examinés, écartés) :
+- Mot de passe de protection de feuille codé en dur (`"ikaconseil"`,
+  `module_etats_financiers_2.bas`) — utilisé par `VerrouillerFeuille`/
+  `AjouterLigne` (boutons "+ ligne" des notes), sans lien avec
+  `GenererXML` ni avec les cellules que nous écrivons.
+- `AjouterLigne` utilise `On Error Resume Next` puis dépend de la
+  structure `ListObjects`/`tableaux` du classeur — fragile en soi, mais
+  déclenché uniquement par un clic utilisateur sur les boutons "+ ligne"
+  de certaines notes (NOTE13B, FR2B, NOTE32/33...), sans rapport avec
+  l'écriture de cellules par notre app.
+- `oletools` signale `AjoutLigneNOTE3E_Click` comme "AutoExec" —
+  faux positif : c'est un gestionnaire de clic de bouton (`..._Click`),
+  pas une macro à exécution automatique à l'ouverture (`Workbook_Open`).
+
+**Décision demandée à Salim** : parmi les pièges #2 et #3 (les seuls
+avec une exposition réelle à nos données), est-ce qu'un vrai correctif
+préventif dans l'app (ex. valider que les cellules "montant" sont bien
+numériques juste avant la sauvegarde finale) est jugé utile, ou est-ce
+suffisant que le template affiche déjà un message clair et actionnable
+par lui-même ? Rien codé à ce stade au-delà de l'inventaire.
+
+---
+
 ## Architecture cible (progressive)
 
 ```
