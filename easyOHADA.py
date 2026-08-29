@@ -186,16 +186,25 @@ def parse_date_utilisateur(s: str):
 def _dossier_application() -> Path:
     """Dossier de base de l'application — celui où se trouvent
     mappings/dgi_bj_2024.json et src/, en exécution normale (python
-    easyOHADA.py) comme une fois empaqueté par PyInstaller (--onedir).
+    easyOHADA.py) comme une fois empaqueté par PyInstaller (--onedir) ou
+    par Nuitka (--standalone).
 
-    __file__ n'est pas fiable une fois gelé (bootloader PyInstaller) ;
-    sys._MEIPASS, lui, pointe toujours vers l'endroit réel où les
-    fichiers ajoutés via --add-data ont été placés — que PyInstaller les
-    ait mis directement à côté de l'exécutable ou dans un sous-dossier
-    interne (_internal/ depuis PyInstaller 6.x), peu importe : _MEIPASS
-    abstrait ce détail."""
-    if getattr(sys, 'frozen', False):
+    __file__ n'est pas fiable une fois gelé. PyInstaller pose
+    sys.frozen = True et sys._MEIPASS pointe toujours vers l'endroit réel
+    où les fichiers ajoutés via --add-data ont été placés (à côté de
+    l'exécutable ou dans _internal/ depuis PyInstaller 6.x, peu importe :
+    _MEIPASS abstrait ce détail). Nuitka ne pose PAS sys.frozen — il
+    injecte '__compiled__' dans le module principal à la place (façon
+    standard de détecter Nuitka, cf. sa documentation) ; en mode
+    --standalone, sys.executable pointe vers l'exécutable généré, donc
+    son dossier parent est le bon (vérifié empiriquement le 2026-08-29 :
+    __file__ aurait, par coïncidence, donné la même réponse dans ce cas
+    précis, mais sys.executable est la méthode correcte et documentée,
+    pas un hasard d'implémentation)."""
+    if getattr(sys, 'frozen', False):  # PyInstaller
         return Path(getattr(sys, '_MEIPASS', Path(sys.executable).resolve().parent))
+    if '__compiled__' in globals():  # Nuitka
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
 

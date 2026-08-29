@@ -420,6 +420,84 @@ la fonction évolue un jour — hors scope Sprint 3.
 
 ---
 
+### Nuitka vs Device Guard — test réel effectué (2026-08-29), conclusion : ne résout pas le blocage
+
+**Contexte** : hypothèse envisagée — Nuitka, compilant en C natif
+(contrairement à PyInstaller, qui empaquette l'interpréteur), pourrait
+échapper au blocage Device Guard/WDAC déjà rencontré avec PyInstaller
+(audit du 2026-08-27 ci-dessus). Testé réellement, pas supposé.
+
+**Méthodologie** : même rigueur que le test PyInstaller — build réel
+(`python build_nuitka.py`, `--standalone`), lancement de l'exécutable généré
+directement (pas de l'interpréteur), puis import de bout en bout via un
+hook de test temporaire (`EASYOHADA_TEST_PACKAGING`, ajouté puis retiré,
+jamais commité), avec sauvegarde/restauration systématique des vraies
+données `%APPDATA%\easyOHADA\profils.json`/`historique.json` avant/après
+chaque test (données réelles d'un client, jamais perdues ni corrompues).
+
+**Bug trouvé et corrigé au passage** : `_dossier_application()` testait
+uniquement `sys.frozen` (convention PyInstaller). Nuitka ne pose **pas**
+cet attribut — il injecte `__compiled__` dans les globals du module
+principal à la place (façon standard documentée par Nuitka pour détecter
+l'exécution compilée). La fonction retombait donc par coïncidence sur
+`Path(__file__).resolve().parent`, qui donnait la bonne réponse en mode
+Nuitka `--standalone` mais pas pour la bonne raison — fragile si ce détail
+d'implémentation change un jour. Corrigé avec une branche explicite :
+```python
+if '__compiled__' in globals():  # Nuitka
+    return Path(sys.executable).resolve().parent
+```
+Vérifié à deux niveaux : (1) logique — simulation de l'injection
+`__compiled__` en Python normal (sans dépendre du binaire, bloqué à ce
+moment-là par WDAC, cf. plus bas), confirme que la branche est bien prise
+et calcule la valeur attendue ; (2) déjà observé empiriquement avant le
+correctif que `sys.executable` résout correctement vers le dossier de
+l'exécutable en mode Nuitka `--standalone`.
+
+**Résultat du premier build (avant le correctif ci-dessus)** : lancement
+direct de l'exécutable réussi à plusieurs reprises (fenêtre "easyOHADA —
+DGI Bénin" ouverte normalement, aucun blocage), import complet de bout en
+bout réussi (`run_import()` succès, fichier de sortie généré), et
+`profils.json`/`historique.json` correctement lus/écrits dans
+`%APPDATA%\easyOHADA\` depuis l'exécutable figé.
+
+**Résultat du second build (après le correctif, nouveau binaire)** :
+**bloqué par Device Guard**, confirmé sans ambiguïté par le journal
+d'événements Windows :
+```
+Microsoft-Windows-CodeIntegrity/Operational, Event ID 3077/3033
+"Code Integrity determined that a process (...pwsh.exe) attempted to load
+ ...\dist\easyOHADA.dist\easyOHADA.exe that did not meet the Enterprise
+ signing level requirements or violated code integrity policy
+ (Policy ID:{0283ac0f-fff1-49ae-ada1-8a933130cad6})."
+```
+Retenté 10 fois sur ~20 minutes (au cas où ce serait un délai de
+réputation cloud) : **toujours bloqué**, pas transitoire.
+
+**Explication du résultat en apparence contradictoire** : le journal
+CodeIntegrity ne contient aucun événement de blocage pour les lancements
+réussis du premier build — seulement pour ce second build (nouveau hash,
+recompilé). C'est exactement le même schéma que celui déjà observé avec
+PyInstaller (audit du 2026-08-27, section précédente) : *"le premier
+exécutable construit s'était lancé sans problème, avant qu'un second
+build ne se retrouve bloqué."* Cohérent avec une politique WDAC qui
+réagit à un binaire non signé nouvellement introduit (par hash), pas avec
+une immunité réelle de Nuitka au blocage.
+
+**Conclusion retenue** : **Nuitka ne contourne pas Device Guard de façon
+fiable sur cette machine, pas plus que PyInstaller.** Le succès initial
+était une coïncidence de timing, pas un avantage structurel de la
+compilation native. **La signature de code reste un prérequis pour la
+distribution, quel que soit l'outil de packaging choisi** — ça confirme
+(sans la remplacer) la conclusion déjà posée dans l'audit PyInstaller
+ci-dessus. Ce que le test confirme malgré tout comme sain, indépendamment
+du blocage OS : le pipeline applicatif lui-même (chargement du schéma
+DGI, `run_import()` complet, lecture/écriture `%APPDATA%`) fonctionne
+correctement une fois figé par Nuitka — le problème est exclusivement au
+niveau de la politique de sécurité Windows de cette machine, pas du code.
+
+---
+
 ### Bouton « Générer XML » du template DGI — bug DefaultFilePath (diagnostiqué le 2026-08-29)
 
 **Symptôme rapporté par Salim** : en cliquant sur « Générer XML » dans
