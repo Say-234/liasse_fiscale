@@ -9,6 +9,17 @@ venv/
 # Artefacts de build (régénérés par pip install -e . / setuptools)
 src/easyohada.egg-info/
 
+# Sortie PyInstaller (régénérée par "pyinstaller easyOHADA.spec") —
+# easyOHADA.spec (la config) reste versionné, pas ces dossiers générés.
+build/
+dist/
+
+# Sortie Nuitka (régénérée par "python build_nuitka.py") —
+# build_nuitka.py, build.bat, build.ps1 restent versionnés.
+*.build
+*.dist
+*.nuitka
+
 uv.lock
 
 # Fichiers hors-sujet (autre projet), ne jamais proposer au commit
@@ -21,3 +32,7 @@ samples/*_VALIDER.xlsm
 # Verrous Excel (fichier ouvert dans Excel) — général, n'importe où dans
 # le dépôt, toutes extensions (.xls/.xlsx/.xlsm), pas juste ce fichier
 ~$*.xls*
+
+.venv/
+.claude/
+*_BACKUP.xlsm
