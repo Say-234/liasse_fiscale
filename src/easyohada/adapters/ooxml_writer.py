@@ -68,6 +68,10 @@ class OoxmlPatchWriter:
     def has_sheet(self, nom: str) -> bool:
         return self._resolve_sheet(nom) is not None
 
+    def max_row(self, nom_feuille: str) -> int:
+        real_name = self._resolve_sheet(nom_feuille)
+        return self._wb[real_name].max_row if real_name else 0
+
     def has_formula(self, nom_feuille: str, row: int, col: int) -> bool:
         real_name = self._resolve_sheet(nom_feuille)
         if not real_name:
