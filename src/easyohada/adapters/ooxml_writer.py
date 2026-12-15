@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 import zipfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +13,20 @@ NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _IGNORED_STRINGS = {"none", "neant", "néant", ".", "-", "placeholder"}
 _CELL_RE = re.compile(r"^([A-Z]+)(\d+)$")
+_CALC_PR_FOLLOWING_TAGS = {
+    f"{{{NS_MAIN}}}{name}"
+    for name in (
+        "oleSize",
+        "customWorkbookViews",
+        "pivotCaches",
+        "smartTagPr",
+        "smartTagTypes",
+        "webPublishing",
+        "fileRecoveryPr",
+        "webPublishObjects",
+        "extLst",
+    )
+}
 
 
 def nettoyer_valeur_ecriture(valeur: Any) -> Any | None:
@@ -108,8 +121,30 @@ class OoxmlPatchWriter:
         out.parent.mkdir(parents=True, exist_ok=True)
 
         with zipfile.ZipFile(self.template_path, "r") as zin:
-            wb_xml = ET.fromstring(zin.read("xl/workbook.xml"))
-            rels_xml = ET.fromstring(zin.read("xl/_rels/workbook.xml.rels"))
+            wb_xml = etree.fromstring(zin.read("xl/workbook.xml"))
+            calc_pr = wb_xml.find(f"{{{NS_MAIN}}}calcPr")
+            if calc_pr is None:
+                calc_pr = etree.Element(f"{{{NS_MAIN}}}calcPr")
+                insert_pos = next(
+                    (
+                        i
+                        for i, child in enumerate(wb_xml)
+                        if child.tag in _CALC_PR_FOLLOWING_TAGS
+                    ),
+                    len(wb_xml),
+                )
+                wb_xml.insert(insert_pos, calc_pr)
+            calc_pr.set("fullCalcOnLoad", "1")
+            patched_bytes: dict[str, bytes] = {
+                "xl/workbook.xml": etree.tostring(
+                    wb_xml,
+                    xml_declaration=True,
+                    encoding="UTF-8",
+                    standalone=True,
+                )
+            }
+
+            rels_xml = etree.fromstring(zin.read("xl/_rels/workbook.xml.rels"))
             rels = {el.attrib["Id"]: el.attrib["Target"] for el in rels_xml}
 
             sheet_targets: dict[str, str] = {}
@@ -122,7 +157,6 @@ class OoxmlPatchWriter:
                         target = f"xl/{target}"
                     sheet_targets[target] = name
 
-            patched_bytes: dict[str, bytes] = {}
             for target, sheet_name in sheet_targets.items():
                 root = etree.fromstring(zin.read(target))
                 self._apply_patches_to_xml(root, self._patches[sheet_name])
