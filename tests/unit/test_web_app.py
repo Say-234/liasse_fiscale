@@ -6,8 +6,22 @@ from streamlit.testing.v1 import AppTest
 
 from easyohada.core.pipeline import ResultatGeneration, ValidationHierarchique
 from easyohada.domain.controles import Appariement, ResultatControle, SourceValeur
+from easyohada.infrastructure.dgi_schema import SchemaDGI
 
 APP_PATH = Path(__file__).resolve().parents[2] / "src" / "easyohada" / "web" / "app.py"
+ROOT = APP_PATH.parents[3]
+
+
+def _parametres_liasse(sortie_xlsm: Path) -> dict[str, object]:
+    schema_path = ROOT / "mappings" / "dgi_bj_2024.json"
+    return {
+        "source_ohada": ROOT / "samples" / "OHADAr HF 2025.xlsx",
+        "modele_dgi": ROOT / "samples" / "DGI-Etats-Financiers-BJ.xlsm",
+        "sortie_xlsm": sortie_xlsm,
+        "infos": {"ifu": "1111111111111"},
+        "schema": SchemaDGI.depuis_json(schema_path) if schema_path.exists() else None,
+        "mode_controle": "assiste",
+    }
 
 
 def _resultat_synthetique(chemin_sortie: Path) -> ResultatGeneration:
@@ -78,11 +92,14 @@ def test_interface_arbitre_les_ecarts_et_relegue_la_piste_technique(
     tmp_path: Path,
 ) -> None:
     resultat = _resultat_synthetique(tmp_path / "sortie.xlsm")
-    app = AppTest.from_file(str(APP_PATH), default_timeout=10)
+    app = AppTest.from_file(str(APP_PATH), default_timeout=60)
     app.session_state["res"] = resultat
     app.session_state["t_fin_gen"] = time.perf_counter()
     app.session_state["arbitrages_ok"] = False
     app.session_state["validation_finale"] = ValidationHierarchique()
+    app.session_state["parametres_liasse"] = _parametres_liasse(
+        tmp_path / "sortie_arbitree.xlsm"
+    )
 
     app.run()
 
@@ -113,6 +130,18 @@ def test_interface_arbitre_les_ecarts_et_relegue_la_piste_technique(
     app.form_submit_button[0].click().run()
     assert not app.exception
     assert app.session_state["arbitrages_list"][0].action == "valider"
+    resultat_prepare = app.session_state["res"]
+    assert resultat_prepare.fichier_sortie.exists()
+    assert resultat_prepare.arbitrages[0].ref_dgi == "ch"
+
+    app.button[2].click().run()
+    assert not app.exception
+    resultat_valide = app.session_state["res"]
+    assert resultat_valide.validation.statut == "VALIDE_CHEF_COMPTABLE"
+    assert resultat_valide.sha256_sortie
+    assert "sha256_sortie" in json.loads(
+        resultat_valide.exporter_pack_audit_json()
+    )["telemetrie"]
 
     pack = json.loads(resultat.exporter_pack_audit_json())
     assert {controle["statut"] for controle in pack["controles"]} == {

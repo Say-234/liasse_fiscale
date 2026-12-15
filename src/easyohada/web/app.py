@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
 
@@ -28,6 +29,27 @@ from easyohada.infrastructure.dgi_schema import SchemaDGI
 SAMPLE_OHADA = ROOT / "samples" / "OHADAr HF 2025.xlsx"
 SAMPLE_DGI = ROOT / "samples" / "DGI-Etats-Financiers-BJ.xlsm"
 SCHEMA_PATH = ROOT / "mappings" / "dgi_bj_2024.json"
+
+
+def _regenerer_liasse(
+    parametres: dict[str, Any],
+    arbitrages: list[ArbitrageHumain],
+    validation: ValidationHierarchique,
+) -> ResultatGeneration:
+    with OoxmlPatchWriter(parametres["modele_dgi"]) as writer:
+        return generer_liasse(
+            parametres["source_ohada"],
+            parametres["modele_dgi"],
+            parametres["sortie_xlsm"],
+            parametres["infos"],
+            writer,
+            schema=parametres["schema"],
+            mode_controle=parametres["mode_controle"],
+            faire_backup=False,
+            arbitrages=arbitrages,
+            validation=validation,
+        )
+
 
 st.set_page_config(page_title="easyOHADA — Contrôle interne DGI", layout="wide")
 st.title("easyOHADA — Préparation supervisée de la liasse fiscale DGI")
@@ -76,8 +98,8 @@ if lancer:
         path_dgi = work_dir / up_dgi.name
         path_dgi.write_bytes(up_dgi.getvalue())
 
-    sortie_xlsm = work_dir / f"Liasse_DGI_{ifu or 'TEST'}.xlsm"
     schema = SchemaDGI.depuis_json(SCHEMA_PATH) if SCHEMA_PATH.exists() else None
+    sortie_xlsm = work_dir / f"Liasse_DGI_{ifu or 'TEST'}.xlsm"
     infos = {
         "ifu": ifu,
         "denomination": denomination,
@@ -88,23 +110,27 @@ if lancer:
         "regime_code": "1",
         "pays_siege_code": "3",
     }
+    parametres_liasse = {
+        "source_ohada": path_ohada,
+        "modele_dgi": path_dgi,
+        "sortie_xlsm": sortie_xlsm,
+        "infos": infos,
+        "schema": schema,
+        "mode_controle": mode_controle,
+    }
 
     with st.spinner("Génération et exécution des contrôles..."):
-        with OoxmlPatchWriter(path_dgi) as writer:
-            res = generer_liasse(
-                path_ohada,
-                path_dgi,
-                sortie_xlsm,
-                infos,
-                writer,
-                schema=schema,
-                mode_controle=mode_controle,
-                faire_backup=False,
-            )
+        res = _regenerer_liasse(
+            parametres_liasse,
+            arbitrages=[],
+            validation=ValidationHierarchique(),
+        )
 
+    st.session_state["parametres_liasse"] = parametres_liasse
     st.session_state["res"] = res
     st.session_state["t_fin_gen"] = time.perf_counter()
     st.session_state["arbitrages_ok"] = False
+    st.session_state["arbitrages_list"] = []
     st.session_state["validation_finale"] = ValidationHierarchique()
 
 res: ResultatGeneration | None = st.session_state.get("res")
@@ -275,6 +301,7 @@ if res is not None:
                             ArbitrageHumain(
                                 feuille_dgi=source.feuille,
                                 ligne_dgi=source.ligne,
+                                ref_dgi=source.ref,
                                 action=action_par_libelle[action_label],
                                 valeur_N_corrigee=valeur_n,
                                 valeur_N1_corrigee=valeur_n1,
@@ -283,18 +310,32 @@ if res is not None:
                             for source, action_label, valeur_n, valeur_n1, commentaire
                             in decisions_saisies
                         ]
+                        validation_preparee = ValidationHierarchique(
+                            preparateur_nom=prep_nom,
+                            preparateur_horodatage=dt.datetime.now().isoformat(
+                                timespec="seconds"
+                            ),
+                            statut="PREPARE_COLLABORATEUR",
+                        )
+                        try:
+                            with st.spinner("Application des arbitrages au classeur..."):
+                                res = _regenerer_liasse(
+                                    st.session_state["parametres_liasse"],
+                                    decisions,
+                                    validation_preparee,
+                                )
+                        except (OSError, ValueError, KeyError) as exc:
+                            st.error(f"Impossible d'appliquer les arbitrages : {exc}")
+                            st.stop()
+                        st.session_state["res"] = res
                         st.session_state["arbitrages_list"] = decisions
                         st.session_state["arbitrages_ok"] = True
-                        val = st.session_state["validation_finale"]
-                        val.preparateur_nom = prep_nom
-                        val.preparateur_horodatage = dt.datetime.now().isoformat(
-                            timespec="seconds"
-                        )
-                        val.statut = "PREPARE_COLLABORATEUR"
+                        st.session_state["validation_finale"] = validation_preparee
                         st.success(
                             f"Arbitrages enregistrés par {prep_nom} "
-                            f"à {val.preparateur_horodatage}."
+                            f"à {validation_preparee.preparateur_horodatage}."
                         )
+                        st.rerun()
 
         with tab_technique:
             st.subheader("Contrôles non vérifiables")
@@ -358,11 +399,27 @@ if res is not None:
                 "Valider la liasse pour télédéclaration DGI",
                 disabled=not st.session_state.get("arbitrages_ok"),
             ):
-                val.reviseur_nom = rev_nom
-                val.reviseur_horodatage = dt.datetime.now().isoformat(timespec="seconds")
-                val.statut = "VALIDE_CHEF_COMPTABLE"
-                res.validation = val
-                res.arbitrages = st.session_state.get("arbitrages_list", [])
+                validation_validee = ValidationHierarchique(
+                    preparateur_nom=val.preparateur_nom,
+                    preparateur_horodatage=val.preparateur_horodatage,
+                    reviseur_nom=rev_nom,
+                    reviseur_horodatage=dt.datetime.now().isoformat(
+                        timespec="seconds"
+                    ),
+                    statut="VALIDE_CHEF_COMPTABLE",
+                )
+                try:
+                    with st.spinner("Régénération du classeur final validé..."):
+                        res = _regenerer_liasse(
+                            st.session_state["parametres_liasse"],
+                            st.session_state.get("arbitrages_list", []),
+                            validation_validee,
+                        )
+                except (OSError, ValueError, KeyError) as exc:
+                    st.error(f"Impossible de finaliser la liasse : {exc}")
+                    st.stop()
+                st.session_state["res"] = res
+                st.session_state["validation_finale"] = validation_validee
                 st.session_state["duree_arbitrage_s"] = round(
                     time.perf_counter() - st.session_state["t_fin_gen"], 2
                 )
@@ -370,6 +427,7 @@ if res is not None:
                     f"Liasse approuvée par {rev_nom} "
                     f"(durée arbitrage : {st.session_state['duree_arbitrage_s']} s)."
                 )
+                st.rerun()
 
             verrouille = val.statut != "VALIDE_CHEF_COMPTABLE"
             if verrouille:

@@ -1,6 +1,21 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-12-15 12:09
+Auteur : Assistant / Salim
+Contexte : Tâche 3 de HANDOFF_COPILOT — application des arbitrages au `.xlsm` final
+Actions réalisées :
+- Le pipeline applique les corrections aux colonnes cibles selon la feuille et la référence DGI; les ambiguïtés et échecs d'écriture sont signalés.
+- L'interface régénère le classeur via `OoxmlPatchWriter` à l'enregistrement des arbitrages puis à la validation hiérarchique, avant d'ouvrir le téléchargement.
+- L'empreinte SHA-256 et le pack d'audit reflètent le fichier régénéré, les arbitrages et le statut final.
+- Ajout de tests pipeline (valeurs du `.xlsm`, correction à zéro, SHA-256) et AppTest (enregistrement puis validation).
+- Suite unitaire complète : 135 tests réussis; tests ciblés : 7 réussis.
+Décisions prises :
+- Une correction à zéro est écrite explicitement pour les arbitrages, sans changer le comportement des mappers pour les zéros.
+Problèmes rencontrés : La vérification Ruff générale signale des règles préexistantes hors scope; vérification d'ordre des imports réussie.
+Prochaines étapes : Tâche 4 — vérifier l'anonymisation des samples, ajouter la CI et préparer le déploiement.
+Références : `src/easyohada/core/pipeline.py`, `src/easyohada/core/ports.py`, `src/easyohada/adapters/ooxml_writer.py`, `src/easyohada/web/app.py`, `tests/unit/test_pipeline.py`, `tests/unit/test_web_app.py`, `README.md`
+---
 Date : 2026-12-15 11:29
 Auteur : Assistant / Salim
 Contexte : Diagnostic du mapping NOTE 14 ligne 22 (Report à nouveau)

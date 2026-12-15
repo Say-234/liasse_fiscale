@@ -29,8 +29,8 @@ _CALC_PR_FOLLOWING_TAGS = {
 }
 
 
-def nettoyer_valeur_ecriture(valeur: Any) -> Any | None:
-    """Applique les règles historiques d'ecrire_cellule() avant écriture."""
+def nettoyer_valeur_ecriture(valeur: Any, *, allow_zero: bool = False) -> Any | None:
+    """Applique les règles d'écriture standard; allow_zero autorise un zéro arbitré."""
     if valeur is None:
         return None
     if isinstance(valeur, str):
@@ -38,7 +38,12 @@ def nettoyer_valeur_ecriture(valeur: Any) -> Any | None:
         if not v_clean or v_clean.lower() in _IGNORED_STRINGS:
             return None
         return v_clean
-    if isinstance(valeur, (int, float)) and not isinstance(valeur, bool) and valeur == 0:
+    if (
+        not allow_zero
+        and isinstance(valeur, (int, float))
+        and not isinstance(valeur, bool)
+        and valeur == 0
+    ):
         return None
     return valeur
 
@@ -103,11 +108,19 @@ class OoxmlPatchWriter:
             return patched
         return self._wb[real_name].cell(row=row, column=col).value
 
-    def write_cell(self, nom_feuille: str, row: int, col: int, valeur: Any) -> bool:
+    def write_cell(
+        self,
+        nom_feuille: str,
+        row: int,
+        col: int,
+        valeur: Any,
+        *,
+        allow_zero: bool = False,
+    ) -> bool:
         real_name = self._resolve_sheet(nom_feuille)
         if not real_name:
             return False
-        clean = nettoyer_valeur_ecriture(valeur)
+        clean = nettoyer_valeur_ecriture(valeur, allow_zero=allow_zero)
         if clean is None:
             return False
         row, col = self._resolve_coord(real_name, row, col)

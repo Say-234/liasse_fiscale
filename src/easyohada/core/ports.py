@@ -21,8 +21,16 @@ class WorkbookWriter(Protocol):
         """Lit la valeur actuelle (ou patchée) d'une cellule."""
         ...
 
-    def write_cell(self, nom_feuille: str, row: int, col: int, valeur: Any) -> bool:
-        """Écrit une valeur si autorisé (non vide, non zéro, sans formule). Retourne True si écrit."""
+    def write_cell(
+        self,
+        nom_feuille: str,
+        row: int,
+        col: int,
+        valeur: Any,
+        *,
+        allow_zero: bool = False,
+    ) -> bool:
+        """Écrit une valeur sans formule; allow_zero réserve l'écriture du zéro aux corrections."""
         ...
 
     def save(self, output_path: Path) -> Path:

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from easyohada.core.mappers import (
+    NOTES_CONFIG,
     construire_index,
     lire_ohada,
     mapper_bilan,
@@ -30,6 +31,7 @@ from easyohada.domain.controles import (
     controler_tresorerie_vs_bilan,
     controler_variation_tresorerie,
 )
+from easyohada.domain.normalization import normaliser
 from easyohada.infrastructure.dgi_schema import SchemaDGI
 
 
@@ -42,6 +44,7 @@ class ArbitrageHumain:
     valeur_N1_corrigee: float | None = None
     commentaire: str = ""
     horodatage: str = field(default_factory=lambda: dt.datetime.now().isoformat(timespec="seconds"))
+    ref_dgi: str | None = None
 
 
 @dataclass
@@ -155,22 +158,93 @@ def _appliquer_arbitrages(
     journal: list[Appariement],
     arbitrages: list[ArbitrageHumain],
 ) -> None:
-    """Applique les décisions humaines sur les cellules cibles (notes/états)."""
-    par_cle = {(a.feuille_dgi, a.ligne_dgi): a for a in arbitrages}
-    # Pour les notes génériques, si rejeté on efface pas la formule, mais on peut
-    # s'abstenir d'écrire ou corriger si le mapper relance — ici on corrige les colonnes
-    # déjà écrites lorsque l'utilisateur fournit des montants corrigés.
-    for app in journal:
-        arb = par_cle.get((app.feuille_dgi, app.ligne_dgi))
-        if not arb:
+    """Applique les corrections humaines aux cellules déjà appariées."""
+    for arbitrage in arbitrages:
+        if arbitrage.action != "corriger":
             continue
-        if arb.action == "corriger":
-            # Remplacement ciblé sur RESULTAT/TFT (cols 9/10) si applicable
-            if app.feuille_dgi in ("RESULTAT", "TFT"):
-                if arb.valeur_N_corrigee is not None:
-                    writer.write_cell(app.feuille_dgi, app.ligne_dgi, 9, arb.valeur_N_corrigee)
-                if arb.valeur_N1_corrigee is not None:
-                    writer.write_cell(app.feuille_dgi, app.ligne_dgi, 10, arb.valeur_N1_corrigee)
+
+        correspondances = [
+            app
+            for app in journal
+            if normaliser(app.feuille_dgi) == normaliser(arbitrage.feuille_dgi)
+            and app.ligne_dgi == arbitrage.ligne_dgi
+            and (
+                arbitrage.ref_dgi is None
+                or normaliser(app.ref_dgi) == normaliser(arbitrage.ref_dgi)
+            )
+        ]
+        if len(correspondances) != 1:
+            raise ValueError(
+                f"Arbitrage ambigu ou sans appariement : "
+                f"{arbitrage.feuille_dgi} ligne {arbitrage.ligne_dgi} "
+                f"(référence {arbitrage.ref_dgi or 'absente'})."
+            )
+        app = correspondances[0]
+        feuille = arbitrage.feuille_dgi.strip().upper()
+
+        if feuille == "BILAN":
+            ref = normaliser(arbitrage.ref_dgi or app.ref_dgi)
+            if not ref:
+                raise ValueError(
+                    f"Référence DGI absente pour l'arbitrage BILAN ligne "
+                    f"{arbitrage.ligne_dgi}."
+                )
+            refs_actif = normaliser(writer.read_cell("BILAN", arbitrage.ligne_dgi, 1))
+            refs_passif = normaliser(writer.read_cell("BILAN", arbitrage.ligne_dgi, 10))
+            if refs_actif == ref and refs_passif != ref:
+                col_n, col_n1 = 8, 9
+            elif refs_passif == ref and refs_actif != ref:
+                col_n, col_n1 = 13, 14
+            else:
+                raise ValueError(
+                    f"Référence {ref} introuvable ou ambiguë dans BILAN "
+                    f"ligne {arbitrage.ligne_dgi}."
+                )
+        elif feuille in ("RESULTAT", "TFT"):
+            col_n, col_n1 = 9, 10
+        else:
+            configuration = next(
+                (
+                    cfg
+                    for cfg in NOTES_CONFIG
+                    if cfg[1].strip().upper() == feuille
+                ),
+                None,
+            )
+            if configuration is None:
+                raise ValueError(
+                    f"Feuille non prise en charge pour un arbitrage : {feuille}."
+                )
+            col_n = configuration[7] + 1 if configuration[7] is not None else None
+            col_n1 = configuration[8] + 1 if configuration[8] is not None else None
+
+        valeurs = (
+            (col_n, arbitrage.valeur_N_corrigee, "N"),
+            (col_n1, arbitrage.valeur_N1_corrigee, "N-1"),
+        )
+        if all(valeur is None for _, valeur, _ in valeurs):
+            raise ValueError(
+                f"Aucun montant corrigé fourni pour {feuille} "
+                f"ligne {arbitrage.ligne_dgi}."
+            )
+        for colonne, valeur, exercice in valeurs:
+            if valeur is None:
+                continue
+            if colonne is None:
+                raise ValueError(
+                    f"La colonne {exercice} n'existe pas pour {feuille}."
+                )
+            if not writer.write_cell(
+                feuille,
+                arbitrage.ligne_dgi,
+                colonne,
+                valeur,
+                allow_zero=True,
+            ):
+                raise ValueError(
+                    f"Écriture de la correction {exercice} impossible pour "
+                    f"{feuille} ligne {arbitrage.ligne_dgi}."
+                )
 
 
 def generer_liasse(

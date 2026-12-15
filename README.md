@@ -308,13 +308,10 @@ chaque ligne manquante.
   interchangeables entre feuilles.
 - `None`, les chaînes vides et plusieurs marqueurs textuels tels que
   `néant`/`placeholder` ne sont pas écrits.
-- Le code actuel ignore également les zéros numériques : `appliquer_signe()`
-  convertit un zéro en `None`, et `ecrire_cellule()` ignore une valeur
-  numérique nulle. Ce comportement est confirmé par le test B4, qui le
-  considère nécessaire pour protéger certains ratios du modèle. Il diffère
-  d'une note plus générale du plan de production qui évoque la distinction
-  entre zéro déclaré et cellule vide ; le comportement réel du code fait foi
-  pour cette documentation.
+- Les mappers ignorent également les zéros numériques : `appliquer_signe()`
+  convertit un zéro en `None`, et l'écriture standard ignore une valeur
+  numérique nulle. Une correction humaine explicite peut toutefois écrire un
+  zéro dans le `.xlsm`, sans changer ce comportement pour les mappers.
 - `ecrire_cellule()` vérifie `HasFormula` avant d'écrire : les formules
   existantes du modèle ne doivent pas être remplacées par une valeur.
 - Les écritures dans le classeur DGI passent par Excel COM et non par
@@ -389,6 +386,12 @@ vérifiables (`Conforme` et `Écart`). L'arbitrage humain porte sur les écarts 
 les contrôles non vérifiables et le détail technique des rapprochements sont
 relégués dans **Piste d'audit technique**. Le pack JSON d'audit conserve
 l'ensemble des contrôles et le journal complet des rapprochements.
+
+L'enregistrement des arbitrages régénère le `.xlsm` depuis le modèle DGI
+original, applique les corrections via `OoxmlPatchWriter` et met à jour le
+journal d'arbitrage et son empreinte SHA-256. La validation hiérarchique
+régénère une dernière fois le fichier avec le statut de validation final ;
+seul ce fichier et son empreinte recalculée sont proposés au téléchargement.
 
 Cette intégration modulaire reste distincte de l'interface Tkinter historique
 et du rapport de démonstration de la version Flet.
