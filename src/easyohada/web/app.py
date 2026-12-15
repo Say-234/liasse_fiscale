@@ -22,6 +22,7 @@ from easyohada.core.pipeline import (
     ValidationHierarchique,
     generer_liasse,
 )
+from easyohada.domain.controles import ResultatControle, SourceValeur
 from easyohada.infrastructure.dgi_schema import SchemaDGI
 
 SAMPLE_OHADA = ROOT / "samples" / "OHADAr HF 2025.xlsx"
@@ -110,12 +111,20 @@ res: ResultatGeneration | None = st.session_state.get("res")
 
 if res is not None:
     tel = res.telemetrie
+    controles_verifiables = [
+        ctrl for ctrl in res.controles if ctrl.statut in ("OK", "ANOMALIE")
+    ]
+    ecarts = [ctrl for ctrl in controles_verifiables if ctrl.statut == "ANOMALIE"]
+    controles_conformes = sum(1 for ctrl in controles_verifiables if ctrl.statut == "OK")
+    if res.mode_controle == "assiste" and not ecarts:
+        st.session_state["arbitrages_ok"] = True
+
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Temps génération", f"{tel['duree_generation_ms']} ms")
     c2.metric("Lignes appariées", tel["nb_lignes_appariees"])
-    c3.metric("Exactes (REF/Libellé)", tel["nb_ref"] + tel["nb_exact"])
-    c4.metric("Floues à arbitrer", tel["nb_fuzzy"])
-    c5.metric("Anomalies VI 1", tel["nb_anomalies"])
+    c3.metric("Contrôles vérifiables", len(controles_verifiables))
+    c4.metric("Conformes", controles_conformes)
+    c5.metric("Écarts constatés", len(ecarts))
 
     st.caption(f"Empreinte SHA-256 du fichier généré : `{res.sha256_sortie}`")
 
@@ -128,63 +137,193 @@ if res is not None:
             mime="application/vnd.ms-excel.sheet.macroEnabled.12",
         )
     else:
-        tab_ctrl, tab_fuzzy, tab_audit = st.tabs([
+        tab_ctrl, tab_arbitrage, tab_technique, tab_validation = st.tabs([
             "1. Contrôles de cohérence (VI 1)",
-            f"2. Arbitrage humain ({len(res.lignes_fuzzy)} floues)",
-            "3. Piste d'audit & Validation (VI 2)",
+            f"2. Arbitrage des écarts ({len(ecarts)})",
+            "3. Piste d'audit technique",
+            "4. Validation hiérarchique (VI 2)",
         ])
 
         with tab_ctrl:
             lignes_ctrl = []
-            for ctrl in res.controles:
-                badge = {"OK": "✅ Conforme", "ANOMALIE": "⚠️ Écart", "NON_VERIFIABLE": "ℹ️ Non vérifiable"}.get(ctrl.statut, ctrl.statut)
+            for ctrl in controles_verifiables:
+                badge = {"OK": "Conforme", "ANOMALIE": "Écart"}[ctrl.statut]
                 lignes_ctrl.append({
-                    "Code": ctrl.id,
                     "Contrôle": ctrl.libelle,
                     "Statut": badge,
                     "Écart (FCFA)": round(ctrl.ecart, 2),
                     "Diagnostic": ctrl.message,
                 })
-            st.dataframe(lignes_ctrl, use_container_width=True, hide_index=True)
+            if lignes_ctrl:
+                st.dataframe(
+                    lignes_ctrl,
+                    width="stretch",
+                    hide_index=True,
+                    alt="Contrôles de cohérence vérifiables et écarts constatés",
+                )
+            else:
+                st.info("Aucun contrôle vérifiable à afficher.")
 
-        with tab_fuzzy:
-            if not res.lignes_fuzzy:
-                st.success("Aucune ligne rapprochée par logique floue : 100 % des lignes sont exactes.")
+        ecarts_par_ligne: dict[
+            tuple[str, int], tuple[SourceValeur, list[ResultatControle]]
+        ] = {}
+        ecarts_sans_source: list[ResultatControle] = []
+        for ctrl in ecarts:
+            if not ctrl.sources:
+                ecarts_sans_source.append(ctrl)
+                continue
+            source = ctrl.sources[0]
+            cle = (source.feuille, source.ligne)
+            if cle not in ecarts_par_ligne:
+                ecarts_par_ligne[cle] = (source, [])
+            ecarts_par_ligne[cle][1].append(ctrl)
+
+        with tab_arbitrage:
+            if not ecarts:
+                st.success("Aucun écart constaté ne nécessite d'arbitrage.")
                 st.session_state["arbitrages_ok"] = True
             else:
-                st.info("Vérifiez chaque ligne rapprochée approximativement (score < 100 %) avant de valider.")
-                decisions: list[ArbitrageHumain] = []
-                for idx, item in enumerate(res.lignes_fuzzy):
-                    score_pct = round((item.score or 0) * 100, 1)
-                    col_a, col_b = st.columns([3, 1])
-                    with col_a:
+                st.info("L'arbitrage porte uniquement sur les écarts relevés par les contrôles.")
+                if ecarts_sans_source:
+                    st.error(
+                        "Certains écarts ne comportent pas de source DGI traçable; "
+                        "ils ne peuvent pas être arbitrés dans ce formulaire."
+                    )
+
+                decisions_saisies: list[
+                    tuple[SourceValeur, str, float | None, float | None, str]
+                ] = []
+                with st.form("arbitrages_controles"):
+                    for idx, (_, (source, controles_ligne)) in enumerate(
+                        ecarts_par_ligne.items()
+                    ):
                         st.markdown(
-                            f"**{item.feuille_dgi} (L{item.ligne_dgi})** — DGI : `{item.libelle_dgi}` "
-                            f"→ OHADA : `{item.libelle_source_ohada}` (**{score_pct}%** | "
-                            f"N={item.valeur_N}, N-1={item.valeur_N1})"
+                            f"**{source.feuille} — ligne {source.ligne} : "
+                            f"{source.libelle}**"
                         )
-                    with col_b:
-                        action = st.selectbox(
+                        for ctrl in controles_ligne:
+                            st.write(f"{ctrl.libelle} — {ctrl.message}")
+                        action_label = st.selectbox(
                             "Décision",
-                            ["valider", "rejeter", "corriger"],
-                            key=f"arb_{idx}",
-                            label_visibility="collapsed",
+                            [
+                                "À décider",
+                                "Confirmer le constat",
+                                "Rejeter le constat",
+                                "Corriger les montants",
+                            ],
+                            key=f"arb_controle_{idx}",
                         )
-                    decisions.append(ArbitrageHumain(feuille_dgi=item.feuille_dgi, ligne_dgi=item.ligne_dgi, action=action))
+                        valeur_n = None
+                        valeur_n1 = None
+                        col_n, col_n1 = st.columns(2)
+                        valeur_n = col_n.number_input(
+                            "Montant corrigé N (si correction)",
+                            value=None,
+                            step=1.0,
+                            key=f"arb_n_{idx}",
+                        )
+                        valeur_n1 = col_n1.number_input(
+                            "Montant corrigé N-1 (si correction)",
+                            value=None,
+                            step=1.0,
+                            key=f"arb_n1_{idx}",
+                        )
+                        commentaire = st.text_input(
+                            "Commentaire (facultatif)",
+                            key=f"arb_commentaire_{idx}",
+                        )
+                        decisions_saisies.append(
+                            (source, action_label, valeur_n, valeur_n1, commentaire)
+                        )
 
-                prep_nom = st.text_input("Nom du Préparateur (Collaborateur)", value="Collaborateur 1")
-                if st.button("Enregistrer les arbitrages (Étape 1/2)"):
-                    st.session_state["arbitrages_list"] = decisions
-                    st.session_state["arbitrages_ok"] = True
-                    val = st.session_state["validation_finale"]
-                    val.preparateur_nom = prep_nom
-                    val.preparateur_horodatage = dt.datetime.now().isoformat(timespec="seconds")
-                    val.statut = "PREPARE_COLLABORATEUR"
-                    st.success(f"Arbitrages enregistrés par {prep_nom} à {val.preparateur_horodatage}.")
+                    prep_nom = st.text_input(
+                        "Nom du préparateur",
+                        value="Collaborateur 1",
+                        key="nom_preparateur",
+                    )
+                    submitted = st.form_submit_button(
+                        "Enregistrer les arbitrages",
+                        type="primary",
+                    )
 
-        with tab_audit:
-            st.subheader("Journal comptable des rapprochements")
-            filtre = st.selectbox("Filtrer par méthode", ["Toutes", "ref", "exact", "fuzzy"])
+                if submitted:
+                    action_par_libelle = {
+                        "Confirmer le constat": "valider",
+                        "Rejeter le constat": "rejeter",
+                        "Corriger les montants": "corriger",
+                    }
+                    non_decides = [
+                        decision
+                        for decision in decisions_saisies
+                        if decision[1] == "À décider"
+                    ]
+                    corrections_vides = [
+                        decision
+                        for decision in decisions_saisies
+                        if decision[1] == "Corriger les montants"
+                        and decision[2] is None
+                        and decision[3] is None
+                    ]
+                    if ecarts_sans_source:
+                        st.error("Tous les écarts doivent disposer d'une source traçable.")
+                    elif non_decides:
+                        st.error("Choisissez une décision pour chaque écart.")
+                    elif corrections_vides:
+                        st.error("Saisissez au moins un montant corrigé.")
+                    else:
+                        decisions = [
+                            ArbitrageHumain(
+                                feuille_dgi=source.feuille,
+                                ligne_dgi=source.ligne,
+                                action=action_par_libelle[action_label],
+                                valeur_N_corrigee=valeur_n,
+                                valeur_N1_corrigee=valeur_n1,
+                                commentaire=commentaire,
+                            )
+                            for source, action_label, valeur_n, valeur_n1, commentaire
+                            in decisions_saisies
+                        ]
+                        st.session_state["arbitrages_list"] = decisions
+                        st.session_state["arbitrages_ok"] = True
+                        val = st.session_state["validation_finale"]
+                        val.preparateur_nom = prep_nom
+                        val.preparateur_horodatage = dt.datetime.now().isoformat(
+                            timespec="seconds"
+                        )
+                        val.statut = "PREPARE_COLLABORATEUR"
+                        st.success(
+                            f"Arbitrages enregistrés par {prep_nom} "
+                            f"à {val.preparateur_horodatage}."
+                        )
+
+        with tab_technique:
+            st.subheader("Contrôles non vérifiables")
+            controles_non_verifiables = [
+                ctrl for ctrl in res.controles if ctrl.statut == "NON_VERIFIABLE"
+            ]
+            if controles_non_verifiables:
+                lignes_non_verifiables = [
+                    {
+                        "Contrôle": ctrl.libelle,
+                        "Diagnostic": ctrl.message,
+                    }
+                    for ctrl in controles_non_verifiables
+                ]
+                st.dataframe(
+                    lignes_non_verifiables,
+                    width="stretch",
+                    hide_index=True,
+                    alt="Contrôles dont les données ne permettent pas une vérification",
+                )
+            else:
+                st.info("Aucun contrôle non vérifiable.")
+
+            st.subheader("Journal technique des rapprochements")
+            filtre = st.selectbox(
+                "Filtrer par méthode",
+                ["Toutes", "ref", "exact", "fuzzy"],
+                key="filtre_methode_appariement",
+            )
             lignes_j = [
                 {
                     "Feuille": a.feuille_dgi,
@@ -193,35 +332,59 @@ if res is not None:
                     "Score": round(a.score * 100, 1) if a.score is not None else 100.0,
                     "Libellé DGI": a.libelle_dgi,
                     "Libellé OHADA": a.libelle_source_ohada,
-                    "N": a.valeur_N,
-                    "N-1": a.valeur_N1,
+                    "N": "" if a.valeur_N is None else str(a.valeur_N),
+                    "N-1": "" if a.valeur_N1 is None else str(a.valeur_N1),
                 }
                 for a in res.journal_appariement
                 if filtre == "Toutes" or a.methode == filtre
             ]
-            st.dataframe(lignes_j, use_container_width=True, hide_index=True)
+            st.dataframe(
+                lignes_j,
+                width="stretch",
+                hide_index=True,
+                alt="Journal technique des rapprochements entre lignes DGI et OHADA",
+            )
 
-            st.subheader("Supervision hiérarchique (Étape 2/2)")
+        with tab_validation:
+            st.subheader("Supervision hiérarchique")
             val = st.session_state["validation_finale"]
-            rev_nom = st.text_input("Nom du Réviseur (Chef comptable)", value="Chef Comptable")
-            if st.button("Valider la liasse pour télédéclaration DGI", disabled=not st.session_state.get("arbitrages_ok")):
+            if not st.session_state.get("arbitrages_ok"):
+                st.info("L'export final attend l'arbitrage des écarts constatés.")
+            rev_nom = st.text_input(
+                "Nom du réviseur (chef comptable)",
+                value="Chef Comptable",
+            )
+            if st.button(
+                "Valider la liasse pour télédéclaration DGI",
+                disabled=not st.session_state.get("arbitrages_ok"),
+            ):
                 val.reviseur_nom = rev_nom
                 val.reviseur_horodatage = dt.datetime.now().isoformat(timespec="seconds")
                 val.statut = "VALIDE_CHEF_COMPTABLE"
                 res.validation = val
                 res.arbitrages = st.session_state.get("arbitrages_list", [])
-                st.session_state["duree_arbitrage_s"] = round(time.perf_counter() - st.session_state["t_fin_gen"], 2)
-                st.success(f"Liasse approuvée par {rev_nom} (durée arbitrage : {st.session_state['duree_arbitrage_s']} s).")
+                st.session_state["duree_arbitrage_s"] = round(
+                    time.perf_counter() - st.session_state["t_fin_gen"], 2
+                )
+                st.success(
+                    f"Liasse approuvée par {rev_nom} "
+                    f"(durée arbitrage : {st.session_state['duree_arbitrage_s']} s)."
+                )
 
             verrouille = val.statut != "VALIDE_CHEF_COMPTABLE"
             if verrouille:
                 st.info("L'export final est verrouillé jusqu'à la validation du Chef comptable.")
             else:
                 buf_csv = io.StringIO()
-                writer_csv = csv.DictWriter(buf_csv, fieldnames=list(tel.keys()) + ["duree_arbitrage_s"])
+                writer_csv = csv.DictWriter(
+                    buf_csv,
+                    fieldnames=list(tel.keys()) + ["duree_arbitrage_s"],
+                )
                 writer_csv.writeheader()
                 row_csv = dict(tel)
-                row_csv["duree_arbitrage_s"] = st.session_state.get("duree_arbitrage_s", 0)
+                row_csv["duree_arbitrage_s"] = st.session_state.get(
+                    "duree_arbitrage_s", 0
+                )
                 writer_csv.writerow(row_csv)
 
                 col_d1, col_d2, col_d3 = st.columns(3)

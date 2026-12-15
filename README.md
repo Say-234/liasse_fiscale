@@ -358,7 +358,7 @@ Il faut distinguer deux ensembles de contrôles.
 Ces fonctions produisent des diagnostics de journal. Dans `run_import()`, les
 erreurs de ces vérifications sont signalées comme non bloquantes.
 
-### Contrôles modulaires non encore raccordés au flux utilisateur
+### Contrôles modulaires du parcours Streamlit expérimental
 
 `src/easyohada/domain/controles.py` contient des fonctions testées isolément
 pour :
@@ -377,10 +377,21 @@ libellés `BLOQUANT`, `ALERTE` et `INFO`, les docstrings précisent que ces
 contrôles sont des fonctions de calcul et que leurs niveaux de sévérité ne
 sont pas, à eux seuls, un mécanisme d'arrêt.
 
-À l'état documenté par le code, ces contrôles modulaires ne sont pas appelés
-par `run_import()` et ne sont pas montrés dans l'interface Tkinter active. Le
-rapport de vérification avec données de démonstration de la version Flet n'est
-pas leur intégration réelle.
+Le pipeline modulaire `generer_liasse()` appelle les contrôles intégrés au
+parcours Streamlit, lancé avec :
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run src\easyohada\web\app.py
+```
+
+Dans cette interface, le tableau principal présente uniquement les contrôles
+vérifiables (`Conforme` et `Écart`). L'arbitrage humain porte sur les écarts ;
+les contrôles non vérifiables et le détail technique des rapprochements sont
+relégués dans **Piste d'audit technique**. Le pack JSON d'audit conserve
+l'ensemble des contrôles et le journal complet des rapprochements.
+
+Cette intégration modulaire reste distincte de l'interface Tkinter historique
+et du rapport de démonstration de la version Flet.
 
 ## Données locales et confidentialité
 

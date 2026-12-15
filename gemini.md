@@ -1,6 +1,24 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-12-15 10:46
+Auteur : Assistant / Salim
+Contexte : Tâche 2 de HANDOFF_COPILOT — correction COH-06 et refonte de l'interface Streamlit
+Actions réalisées :
+- COH-06 ne compare désormais que les totaux dont le libellé partage un terme comptable significatif avec le poste référent ; aucun total pertinent produit « Non vérifiable ».
+- Les libellés COH-06 utilisent le libellé comptable plutôt que le code DGI.
+- L'interface met les contrôles vérifiables en premier, limite l'arbitrage aux écarts, et place les non-vérifiables et le journal `ref`/`exact`/`fuzzy` dans *Piste d'audit technique*.
+- Conversion de `N` et `N-1` en chaînes avant affichage, suppression de `use_container_width`, export d'audit complet conservé.
+- Ajout de tests COH-06 et AppTest ; mise à jour du README.
+- Suite unitaire complète : 133 tests réussis.
+Décisions prises :
+- Une concordance partielle de montant ne suffit pas à comparer deux postes comptables dont les libellés diffèrent.
+- Les rapprochements fuzzy restent consultables dans la piste d'audit, sans arbitrage humain.
+Problèmes rencontrés : Mypy est limité par la syntaxe des stubs NumPy installés (les diagnostics ciblés restants concernent des annotations et une redéfinition déjà présentes).
+Prochaines étapes : Tâche 3 — appliquer effectivement les arbitrages au classeur `.xlsm` final et recalculer son empreinte.
+Références : docs/HANDOFF_COPILOT.md, src/easyohada/domain/controles.py, src/easyohada/web/app.py, tests/unit/test_note_vs_ligne_referente.py, tests/unit/test_web_app.py
+---
+
 Date : 2026-08-14 18:40
 Auteur : Assistant / Salim
 Contexte : Sprint 2 — Tâche 1 (Détection automatique des en-têtes et colonnes OHADA pour compatibilité Perfecto & Sage)

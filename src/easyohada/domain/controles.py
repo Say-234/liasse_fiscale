@@ -22,6 +22,8 @@ progressive, pas cette isolation stricte à ce stade.
 from __future__ import annotations
 
 import calendar
+import re
+import unicodedata
 from dataclasses import dataclass
 
 from easyohada.infrastructure.ohada_reader import PosteComptable
@@ -265,6 +267,29 @@ def controler_tresorerie_vs_bilan(
 # ─────────────────────────────────────────────────────────────────────────
 
 SEPARATEURS_MULTI_NOTES = ("&", ",", "/", "+")
+_MOTS_GENERIQUES_TOTAL = {
+    "a", "au", "aux", "brut", "de", "des", "du", "et", "general", "la", "le",
+    "les", "net", "total",
+}
+
+
+def _mots_comptables(libelle: str) -> set[str]:
+    texte = unicodedata.normalize("NFKD", libelle)
+    texte = texte.encode("ascii", "ignore").decode("ascii").lower()
+    return {
+        mot
+        for mot in re.findall(r"[a-z0-9]+", texte)
+        if len(mot) > 2 and mot not in _MOTS_GENERIQUES_TOTAL
+    }
+
+
+def _libelle_comptable(appariement: Appariement) -> str:
+    return (
+        appariement.libelle_source_ohada.strip()
+        or appariement.libelle_dgi.strip()
+        or appariement.ref_dgi
+        or "poste sans libellé"
+    )
 
 
 def _valeur_appariement(a: Appariement, colonne: str) -> float | None:
@@ -305,14 +330,11 @@ def controler_note_vs_ligne_referente(
     porteuse d'une référence de note (`note_ref`) dans le journal
     d'appariement.
 
-    Règle : OK si au moins une ligne "TOTAL..." de la note référencée
-    réconcilie (dans la tolérance) avec la valeur de la ligne référente —
-    pas une somme des lignes de la note (voir en-tête de section).
-    NON_VERIFIABLE si la note n'a aucune ligne "TOTAL..." appariée, ou si
-    la référence vise plusieurs notes à la fois (ex "3C&28") — dans ce
-    dernier cas, la distinction entre "l'une ou l'autre note" et "la
-    somme des notes" n'est pas déterminable sans dupliquer une logique de
-    correspondance non vérifiée empiriquement (cf. PLAN_PRODUCTION.md)."""
+    Règle : comparer la ligne référente aux totaux dont le libellé partage
+    un terme comptable significatif avec son poste. Ne jamais comparer des
+    postes différents ni sommer les lignes de la note.
+    NON_VERIFIABLE si aucun total pertinent n'est apparié, ou si la
+    référence vise plusieurs notes à la fois (ex "3C&28")."""
     par_feuille: dict[str, list[Appariement]] = {}
     for a in journal_appariement:
         par_feuille.setdefault(a.feuille_dgi.strip().upper(), []).append(a)
@@ -327,12 +349,12 @@ def controler_note_vs_ligne_referente(
 
         note_ref = ligne.note_ref.strip()
         valeur_ligne = _valeur_appariement(ligne, colonne)
-        libelle_court = ligne.ref_dgi or ligne.libelle_dgi
+        libelle_court = _libelle_comptable(ligne)
 
         if any(sep in note_ref for sep in SEPARATEURS_MULTI_NOTES):
             resultats.append(ResultatControle(
                 id="COH-06",
-                libelle=f"{ligne.feuille_dgi} {libelle_court} ↔ notes {note_ref}",
+                libelle=f"{ligne.feuille_dgi} — {libelle_court} ↔ notes {note_ref}",
                 severite="INFO",
                 statut="NON_VERIFIABLE",
                 ecart=0.0,
@@ -351,26 +373,41 @@ def controler_note_vs_ligne_referente(
 
         nom_note = f"NOTE {note_ref.upper()}"
         entrees_note = par_feuille.get(nom_note, [])
-        totaux = [e for e in entrees_note if "total" in e.libelle_dgi]
+        totaux = [e for e in entrees_note if "total" in e.libelle_dgi.lower()]
+        mots_poste = _mots_comptables(libelle_court)
+        totaux_pertinents = [
+            total
+            for total in totaux
+            if mots_poste & _mots_comptables(total.libelle_dgi)
+        ]
 
-        if not totaux:
+        if not totaux_pertinents:
+            raison = (
+                f"Aucun total pertinent pour le poste « {libelle_court} »"
+                if totaux
+                else f"Aucune ligne « TOTAL... » appariée dans {nom_note}"
+            )
             resultats.append(ResultatControle(
                 id="COH-06",
-                libelle=f"{ligne.feuille_dgi} {libelle_court} ↔ {nom_note}",
+                libelle=f"{ligne.feuille_dgi} — {libelle_court} ↔ {nom_note}",
                 severite="INFO",
                 statut="NON_VERIFIABLE",
                 ecart=0.0,
                 tolerance=tolerance,
                 sources=(_source_appariement(ligne, colonne),),
                 message=(
-                    f"Aucune ligne \"TOTAL...\" appariée dans {nom_note} : "
-                    "impossible de vérifier la cohérence (note non câblée à "
-                    "l'import, ou aucun rapprochement trouvé)."
+                    f"{raison} dans {nom_note} : impossible de vérifier la "
+                    "cohérence sans comparer des postes comptables différents."
                 ),
             ))
             continue
 
-        meilleur = min(totaux, key=lambda t: abs((_valeur_appariement(t, colonne) or 0) - (valeur_ligne or 0)))
+        meilleur = min(
+            totaux_pertinents,
+            key=lambda t: abs(
+                (_valeur_appariement(t, colonne) or 0) - (valeur_ligne or 0)
+            ),
+        )
         valeur_totale = _valeur_appariement(meilleur, colonne)
         ok, ecart = _comparer(valeur_ligne, valeur_totale, tolerance)
         confiance = _confiance_appariement(meilleur)
@@ -389,30 +426,31 @@ def controler_note_vs_ligne_referente(
         # explicite du libellé retenu et du nombre de totaux candidats dans le
         # message, pour qu'un comptable puisse vérifier lui-même le choix.
         indication_choix = (
-            f" ({len(totaux)} lignes \"TOTAL...\" trouvées dans {nom_note} — "
+            f" ({len(totaux_pertinents)} lignes \"TOTAL...\" pertinentes trouvées "
+            f"dans {nom_note} — "
             "à vérifier que celle retenue est la bonne pour cette ligne "
             "référente si le choix vous semble douteux.)"
-            if len(totaux) > 1 else ""
+            if len(totaux_pertinents) > 1 else ""
         )
 
         message = (
-            f"{nom_note} cohérente avec {ligne.feuille_dgi} {libelle_court} : "
+            f"{nom_note} cohérente avec {ligne.feuille_dgi} — {libelle_court} : "
             f"{valeur_ligne or 0:,.0f} = \"{meilleur.libelle_dgi}\" ({valeur_totale or 0:,.0f})."
             + indication_choix
             if ok else
-            f"{nom_note} incohérente avec {ligne.feuille_dgi} {libelle_court} : "
+            f"{nom_note} incohérente avec {ligne.feuille_dgi} — {libelle_court} : "
             f"attendu {valeur_ligne or 0:,.0f}, total le plus proche trouvé "
             f"\"{meilleur.libelle_dgi}\" = {valeur_totale or 0:,.0f} (écart {ecart:,.0f}). "
             f"Confiance {confiance} ({methode_txt}) sur le rapprochement de "
             f"libellé de \"{meilleur.libelle_dgi}\" — PAS une garantie que c'est "
             "le bon total à comparer parmi ceux de la note : à vérifier "
             "manuellement, en particulier si la note contient plusieurs totaux "
-            f"({len(totaux)} trouvé(s) ici)."
+            f"({len(totaux_pertinents)} trouvé(s) ici)."
         )
 
         resultats.append(ResultatControle(
             id="COH-06",
-            libelle=f"{ligne.feuille_dgi} {libelle_court} ↔ {nom_note}",
+            libelle=f"{ligne.feuille_dgi} — {libelle_court} ↔ {nom_note}",
             severite=severite,
             statut="OK" if ok else "ANOMALIE",
             ecart=ecart,

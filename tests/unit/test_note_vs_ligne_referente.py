@@ -90,9 +90,8 @@ def test_anomalie_franche_aucun_total_ne_reconcilie():
     assert "vérifier" in r.message.lower()
 
 
-def test_message_anomalie_signale_plusieurs_totaux_candidats():
-    """Quand la note contient plusieurs totaux, le message doit le dire
-    explicitement (pas seulement citer celui retenu)."""
+def test_message_anomalie_signale_plusieurs_totaux_pertinents():
+    """Le message compte les totaux qui concernent réellement le poste."""
     journal = [
         _appariement("BILAN", 31, "bi", "clients", "ref", None,
                       "clients", 100000, note_ref="7"),
@@ -106,7 +105,7 @@ def test_message_anomalie_signale_plusieurs_totaux_candidats():
     r = controler_note_vs_ligne_referente(journal)[0]
 
     assert r.statut == "ANOMALIE"
-    assert "3 trouvé" in r.message or "3 " in r.message  # nombre de totaux candidats mentionné
+    assert "2 trouvé" in r.message or "2 " in r.message
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -157,6 +156,25 @@ def test_note_sans_total_appariee_non_verifiable():
     assert r.statut == "NON_VERIFIABLE"
     assert r.severite == "INFO"
     assert "aucune ligne" in r.message.lower()
+
+
+def test_note_detail_sans_total_pertinent_ne_genere_pas_de_faux_ecart():
+    journal = [
+        _appariement("BILAN", 22, "ch", "Report à nouveau", "ref", None,
+                      "Report à nouveau", 12377000, note_ref="14"),
+        _appariement("NOTE 14", 22, None, "Report à nouveau", "exact", None,
+                      "Report à nouveau", 12377000),
+        _appariement("NOTE 14", 25, None, "total primes", "exact", None,
+                      "total primes", 0),
+    ]
+
+    r = controler_note_vs_ligne_referente(journal)[0]
+
+    assert r.statut == "NON_VERIFIABLE"
+    assert r.severite == "INFO"
+    assert "aucun total pertinent" in r.message.lower()
+    assert "report à nouveau" in r.libelle.lower()
+    assert "ch" not in r.libelle.lower()
 
 
 # ─────────────────────────────────────────────────────────────────────────
