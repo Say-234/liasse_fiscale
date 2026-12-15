@@ -1,6 +1,20 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-12-15 11:29
+Auteur : Assistant / Salim
+Contexte : Diagnostic du mapping NOTE 14 ligne 22 (Report à nouveau)
+Actions réalisées :
+- Comparaison du source `OHADAr HF 2025.xlsx`, du modèle DGI vierge et de `DGI-Etats-Financiers-HF 2025_VALIDER.xlsm`.
+- Vérification du mapping OOXML réel : `NOTE 14!F22/G22` reçoit et conserve `-1 272 935` / `-3 464 695`, identiques à la source et au classeur validé.
+- Ajout du test ciblé `tests/unit/test_note14_mapping.py`.
+- Suite unitaire complète : 134 tests réussis.
+Décisions prises :
+- Aucun changement de production à `mappers.py` : le défaut signalé n'est pas reproductible avec les fichiers fournis; le modèle DGI vierge a ces cellules vides par conception.
+Problèmes rencontrés : Aucun défaut reproduit. Les classeurs et le mapper modulaire produisent les mêmes montants que le classeur validé.
+Prochaines étapes : Si F22/G22 restent vides dans le résultat utilisateur, vérifier que le fichier généré (et non le modèle vierge) est celui qui est ouvert.
+Références : `src/easyohada/core/mappers.py`, `tests/unit/test_note14_mapping.py`, `samples/OHADAr HF 2025.xlsx`, `samples/DGI-Etats-Financiers-BJ.xlsm`, `samples/DGI-Etats-Financiers-HF 2025_VALIDER.xlsm`
+---
 Date : 2026-12-15 10:46
 Auteur : Assistant / Salim
 Contexte : Tâche 2 de HANDOFF_COPILOT — correction COH-06 et refonte de l'interface Streamlit
