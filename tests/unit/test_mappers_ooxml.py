@@ -1,5 +1,4 @@
 from pathlib import Path
-import pytest
 
 from easyohada.adapters.ooxml_writer import OoxmlPatchWriter
 from easyohada.core.mappers import (
@@ -14,12 +13,11 @@ from easyohada.core.mappers import (
 )
 from easyohada.infrastructure.dgi_schema import SchemaDGI
 
-OHADA = Path("samples/OHADAr HF 2025.xlsx")
+OHADA = Path("samples/demo_ohada_2025.xlsx")
 DGI = Path("samples/DGI-Etats-Financiers-BJ.xlsm")
 SCHEMA = Path("mappings/dgi_bj_2024.json")
 
 
-@pytest.mark.skipif(not (OHADA.exists() and DGI.exists()), reason="Samples absents")
 def test_mappers_complets_via_ooxml(tmp_path: Path) -> None:
     ohada = lire_ohada(OHADA)
     schema = SchemaDGI.depuis_json(SCHEMA) if SCHEMA.exists() else None

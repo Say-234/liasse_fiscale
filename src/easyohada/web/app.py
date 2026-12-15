@@ -26,7 +26,7 @@ from easyohada.core.pipeline import (
 from easyohada.domain.controles import ResultatControle, SourceValeur
 from easyohada.infrastructure.dgi_schema import SchemaDGI
 
-SAMPLE_OHADA = ROOT / "samples" / "OHADAr HF 2025.xlsx"
+SAMPLE_OHADA = ROOT / "samples" / "demo_ohada_2025.xlsx"
 SAMPLE_DGI = ROOT / "samples" / "DGI-Etats-Financiers-BJ.xlsm"
 SCHEMA_PATH = ROOT / "mappings" / "dgi_bj_2024.json"
 
@@ -64,7 +64,7 @@ with st.sidebar:
     mode_controle = "assiste" if mode_label.startswith("Supervisé") else "brut"
 
     utiliser_demo = st.checkbox(
-        "Charger le dossier de test anonymisé",
+        "Charger le jeu de démonstration synthétique",
         value=SAMPLE_OHADA.exists() and SAMPLE_DGI.exists(),
     )
 
@@ -74,11 +74,11 @@ with st.sidebar:
     else:
         up_ohada = None
         up_dgi = None
-        st.info("Dossier anonymisé prêt : OHADAr + Modèle DGI Bénin.")
+        st.info("Jeu de démonstration synthétique prêt : SOCIETE DEMO BTP SARL.")
 
     st.subheader("Identification entreprise")
-    ifu = st.text_input("IFU", value="1111111111111")
-    denomination = st.text_input("Dénomination", value="PME TEST ANONYMISEE SARL")
+    ifu = st.text_input("IFU", value="0000000000000")
+    denomination = st.text_input("Dénomination", value="SOCIETE DEMO BTP SARL")
     date_du = st.text_input("Exercice du (JJ/MM/AAAA)", value="01/01/2025")
     date_au = st.text_input("Exercice au (JJ/MM/AAAA)", value="31/12/2025")
 

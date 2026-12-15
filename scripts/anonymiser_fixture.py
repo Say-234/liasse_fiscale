@@ -1,17 +1,14 @@
 """
-Anonymise samples/OHADAr HF 2025.xlsx -> tests/fixtures/perfecto_anonymise.xlsx
+Crée une variante Perfecto à partir de samples/demo_ohada_2025.xlsx.
 
 Usage ponctuel (non testé unitairement) :
     python scripts/anonymiser_fixture.py
 
 Principe :
-- Le fichier source ne contient AUCUNE donnée d'identification d'entité
-  remplie (dénomination sociale, IFU, adresse... sont vides dans le
-  classeur réel). Les "tiers" au sens SYSCOHADA sont donc les libellés de
-  comptes de tiers (Clients, Fournisseurs, Personnel, Etat, Organismes
-  sociaux, etc.) portés par les feuilles NOTE X — ce sont ces libellés
-  qui sont bruités ici (casse, accents, abréviations), pas des noms de
-  personnes/sociétés qui n'existent pas dans le fichier.
+- Le classeur source est généré par `scripts/generate_demo_data.py` avec une
+  identité et des données financières fictives. Les libellés de comptes de
+  tiers portés par les notes peuvent être bruités pour simuler un export
+  Perfecto.
 - Les montants sont mis à l'échelle par un facteur ENTIER unique appliqué
   uniformément à toutes les cellules "montant" repérées. Un facteur entier
   appliqué de façon uniforme préserve *exactement* (sans aucune erreur
@@ -35,9 +32,9 @@ import openpyxl
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
-from easyOHADA import NOTES_CONFIG, NOTE34_MAP  # noqa: E402
+from easyOHADA import NOTE34_MAP, NOTES_CONFIG
 
-SRC = REPO_ROOT / "samples" / "OHADAr HF 2025.xlsx"
+SRC = REPO_ROOT / "samples" / "demo_ohada_2025.xlsx"
 DEST = REPO_ROOT / "tests" / "fixtures" / "perfecto_anonymise.xlsx"
 
 SCALE = 3  # facteur d'échelle entier -> exact, aucun arrondi possible
@@ -45,12 +42,12 @@ SEED = 20260817  # fixe -> fixture reproductible d'une exécution à l'autre
 
 # Feuilles servant d'ancre stable pour le futur test e2e : jamais bruitées,
 # pour que le test puisse s'appuyer sur des valeurs prévisibles.
-NOTES_ANCRES_TEST = {"NOTE 7", "NOTE 8"}
+NOTES_ANCRES_TEST = {"NOTE 7"}
 
 # Zones "montant" hors NOTES_CONFIG (colonnes 1-indexées openpyxl)
 BILAN_ZONE = ("BILAN", 11, 39, [4, 5, 6, 7, 11, 12])
-RESULTAT_ZONE = ("RESULTAT", 9, 50, [5, 6])
-TFT_ZONE = ("TFT", 11, 41, [8, 9])
+RESULTAT_ZONE = ("RESULTAT", 9, 55, [5, 6])
+TFT_ZONE = ("TFT", 10, 41, [8, 9])
 
 # NOTE 34 : lignes 36/37 (0-based) = ratios de rentabilité, invariants par
 # construction sous une mise à l'échelle uniforme (le facteur s'annule au
@@ -143,12 +140,13 @@ def anonymiser() -> dict:
                 _scale_cell(ws, r, c, SCALE, stats)
 
     # 3. NOTE 34 (mapping ligne par ligne, ratios exclus)
-    ws_n34 = wb["NOTE 34"]
-    for o_row_0, _d_row_1, _signe in NOTE34_MAP:
-        if o_row_0 in NOTE34_LIGNES_RATIO_0BASED:
-            continue
-        for c in NOTE34_COLS:
-            _scale_cell(ws_n34, o_row_0 + 1, c, SCALE, stats)
+    if "NOTE 34" in wb.sheetnames:
+        ws_n34 = wb["NOTE 34"]
+        for o_row_0, _d_row_1, _signe in NOTE34_MAP:
+            if o_row_0 in NOTE34_LIGNES_RATIO_0BASED:
+                continue
+            for c in NOTE34_COLS:
+                _scale_cell(ws_n34, o_row_0 + 1, c, SCALE, stats)
 
     # 4. NOTES_CONFIG : montants (N, N1) + bruit sur les libellés de tiers
     for cfg in NOTES_CONFIG:

@@ -121,6 +121,22 @@ d'entrée direct recommandé est `python easyOHADA.py` ; le script
 le dépôt ne définit pas la fonction `main` correspondante dans
 `easyOHADA.py`. Le lancement direct évite cette ambiguïté.
 
+### Lancer l'interface Streamlit modulaire
+
+L'interface Streamlit est un parcours expérimental séparé de l'application
+Tkinter historique. Depuis la racine du dépôt, ses dépendances et son jeu
+synthétique peuvent être préparés puis lancés ainsi :
+
+```powershell
+python -m pip install -r requirements.txt
+python scripts/generate_demo_data.py
+python -m streamlit run src/easyohada/web/app.py
+```
+
+Le même point d'entrée est configuré pour Streamlit Community Cloud. Le jeu
+préchargé est généré uniquement à partir de valeurs fictives ; il ne lit pas
+de classeur client.
+
 ## Utilisation de l'application
 
 ### 1. Préparer les classeurs
@@ -416,6 +432,16 @@ Les classeurs choisis et le fichier final restent à l'emplacement sélectionné
 par l'utilisateur. Protéger l'accès au poste et aux sauvegardes contenant des
 données comptables ou d'identification.
 
+Le classeur préchargé de démonstration
+[`samples/demo_ohada_2025.xlsx`](samples/demo_ohada_2025.xlsx) est généré par
+[`scripts/generate_demo_data.py`](scripts/generate_demo_data.py). Il utilise
+la raison sociale fictive `SOCIETE DEMO BTP SARL`, l'IFU fictif
+`0000000000000`, le référentiel SYSCOHADA révisé et des montants synthétiques
+dont les totaux Actif/Passif sont équilibrés pour N et N-1. Le script contrôle
+ces propriétés après génération.
+Dans `samples/`, seuls ce fichier et le modèle DGI vierge sont autorisés au
+suivi Git ; les autres classeurs sont ignorés par `.gitignore`.
+
 ## Tests
 
 Les tests sont répartis selon les composants :
@@ -433,8 +459,10 @@ Les tests sont répartis selon les composants :
   simulé ;
 - `tests/unit/test_sprint2_adaptabilite.py` : exemples synthétiques de
   structures Perfecto, Sage et notes ;
-- `tests/integration/test_e2e_perfecto.py` : parcours réel nécessitant
-  Windows, Microsoft Excel et les fichiers d'exemple.
+- `tests/unit/test_demo_data.py` : génération, identité fictive, équilibre
+  des deux exercices et lecture du jeu synthétique ;
+- `tests/integration/test_e2e_perfecto.py` : parcours Excel COM nécessitant
+  Windows et Microsoft Excel, à partir du jeu synthétique.
 
 Lancer les tests unitaires :
 
@@ -534,6 +562,10 @@ le lancement depuis les sources.
 ├── easyOHADA.py                  # application Tkinter et moteur d'import actif
 ├── easyohada_flet.py             # prototype Flet, génération simulée
 ├── pyproject.toml                # métadonnées et dépendances Python
+├── requirements.txt              # dépendances de l'interface Streamlit
+├── .streamlit/config.toml        # thème et configuration Cloud
+├── .github/workflows/ci.yml      # tests unitaires sur push et pull request
+├── scripts/generate_demo_data.py # générateur déterministe du jeu synthétique
 ├── mappings/
 │   └── dgi_bj_2024.json          # schéma du modèle DGI
 ├── src/easyohada/
@@ -546,7 +578,7 @@ le lancement depuis les sources.
 │   ├── unit/                     # tests unitaires
 │   ├── integration/              # test réel pilotant Excel
 │   └── fixtures/                 # fixtures de tests
-├── samples/                      # classeurs d'exemple
+├── samples/                      # jeu synthétique et modèle DGI vierge
 ├── build_nuitka.py               # build Nuitka
 ├── easyOHADA.spec                # configuration PyInstaller
 ├── BUILD_README.md               # guide de build

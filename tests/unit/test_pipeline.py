@@ -2,7 +2,6 @@ import hashlib
 import json
 from pathlib import Path
 
-import pytest
 from openpyxl import load_workbook
 
 from easyohada.adapters.ooxml_writer import OoxmlPatchWriter
@@ -13,12 +12,11 @@ from easyohada.core.pipeline import (
 )
 from easyohada.infrastructure.dgi_schema import SchemaDGI
 
-OHADA = Path("samples/OHADAr HF 2025.xlsx")
+OHADA = Path("samples/demo_ohada_2025.xlsx")
 DGI = Path("samples/DGI-Etats-Financiers-BJ.xlsm")
 SCHEMA = Path("mappings/dgi_bj_2024.json")
 
 
-@pytest.mark.skipif(not (OHADA.exists() and DGI.exists()), reason="Samples absents")
 def test_pipeline_mode_brut_vs_assiste_et_pack_audit(tmp_path: Path) -> None:
     schema = SchemaDGI.depuis_json(SCHEMA) if SCHEMA.exists() else None
     infos = {
@@ -66,7 +64,6 @@ def test_pipeline_mode_brut_vs_assiste_et_pack_audit(tmp_path: Path) -> None:
     assert pack["validation_hierarchique"]["statut"] == "VALIDE_CHEF_COMPTABLE"
 
 
-@pytest.mark.skipif(not (OHADA.exists() and DGI.exists()), reason="Samples absents")
 def test_pipeline_applique_arbitrages_au_xlsm_et_recalcule_sha256(
     tmp_path: Path,
 ) -> None:

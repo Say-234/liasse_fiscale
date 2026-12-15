@@ -1,7 +1,5 @@
 from pathlib import Path
 
-import pytest
-
 from easyohada.infrastructure.ohada_reader import (
     PosteComptable,
     detecter_en_tete,
@@ -184,16 +182,15 @@ def test_poste_comptable_getitem_valeur_absente_retourne_none():
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# lire_classeur_ohada — seul test touchant à un vrai fichier ; ignoré si
-# la fixture réelle est absente (même convention que test_e2e_perfecto.py).
+# lire_classeur_ohada — lecture du jeu synthétique versionné.
 # ─────────────────────────────────────────────────────────────────────────
 
-SRC_OHADA = Path(__file__).resolve().parents[2] / "samples" / "OHADAr HF 2025.xlsx"
+SRC_OHADA = Path(__file__).resolve().parents[2] / "samples" / "demo_ohada_2025.xlsx"
 
 
-@pytest.mark.skipif(not SRC_OHADA.exists(), reason="fixture réelle absente, test ignoré")
-def test_lire_classeur_ohada_sur_fichier_reel():
+def test_lire_classeur_ohada_sur_jeu_de_demo_synthetique():
     data = lire_classeur_ohada(str(SRC_OHADA))
     assert "BILAN" in data
     assert "NOTE 7" in data
+    assert "NOTE 14" in data
     assert len(data["BILAN"]) > 10

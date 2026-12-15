@@ -2,6 +2,7 @@ import json
 import time
 from pathlib import Path
 
+from openpyxl import load_workbook
 from streamlit.testing.v1 import AppTest
 
 from easyohada.core.pipeline import ResultatGeneration, ValidationHierarchique
@@ -15,7 +16,7 @@ ROOT = APP_PATH.parents[3]
 def _parametres_liasse(sortie_xlsm: Path) -> dict[str, object]:
     schema_path = ROOT / "mappings" / "dgi_bj_2024.json"
     return {
-        "source_ohada": ROOT / "samples" / "OHADAr HF 2025.xlsx",
+        "source_ohada": ROOT / "samples" / "demo_ohada_2025.xlsx",
         "modele_dgi": ROOT / "samples" / "DGI-Etats-Financiers-BJ.xlsm",
         "sortie_xlsm": sortie_xlsm,
         "infos": {"ifu": "1111111111111"},
@@ -134,7 +135,7 @@ def test_interface_arbitre_les_ecarts_et_relegue_la_piste_technique(
     assert resultat_prepare.fichier_sortie.exists()
     assert resultat_prepare.arbitrages[0].ref_dgi == "ch"
 
-    app.button[2].click().run()
+    app.button[1].click().run()
     assert not app.exception
     resultat_valide = app.session_state["res"]
     assert resultat_valide.validation.statut == "VALIDE_CHEF_COMPTABLE"
@@ -166,3 +167,34 @@ def test_interface_ne_demande_pas_d_arbitrage_sans_ecart(tmp_path: Path) -> None
     assert not app.exception
     assert app.session_state["arbitrages_ok"] is True
     assert "arb_controle_0" not in app.session_state
+
+
+def test_bouton_demo_charge_et_execute_le_classeur_synthetique() -> None:
+    chemin_demo = ROOT / "samples" / "demo_ohada_2025.xlsx"
+    app = AppTest.from_file(str(APP_PATH), default_timeout=120)
+
+    app.run()
+    assert not app.exception
+    assert app.checkbox[0].value is True
+
+    app.button[0].click().run()
+
+    assert not app.exception
+    parametres = app.session_state["parametres_liasse"]
+    resultat = app.session_state["res"]
+    assert parametres["source_ohada"] == chemin_demo
+    assert parametres["infos"]["ifu"] == "0000000000000"
+    assert parametres["infos"]["denomination"] == "SOCIETE DEMO BTP SARL"
+    assert resultat.fichier_sortie.exists()
+    assert len(resultat.sha256_sortie) == 64
+
+    classeur = load_workbook(
+        resultat.fichier_sortie,
+        read_only=True,
+        data_only=True,
+        keep_vba=True,
+    )
+    try:
+        assert classeur["Export XML"]["G11"].value == "0000000000000"
+    finally:
+        classeur.close()

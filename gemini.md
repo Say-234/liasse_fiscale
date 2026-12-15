@@ -1,6 +1,22 @@
 # GEMINI — Journal de session et contexte
 
 ---
+Date : 2026-12-15 15:53
+Auteur : Assistant / Salim
+Contexte : Tâche 4 de HANDOFF_COPILOT — confidentialité, jeu de démonstration et CI
+Actions réalisées :
+- Retrait de `samples/OHADAr HF 2025.xlsx` du suivi Git (copie locale conservée) et exclusion des autres classeurs sous `samples/`, avec exceptions pour le modèle DGI vierge et le jeu synthétique.
+- Création de `scripts/generate_demo_data.py` et de `samples/demo_ohada_2025.xlsx` : identité fictive, balances N/N-1 équilibrées, résultat et trésorerie cohérents.
+- Mise à jour du bouton Streamlit et ajout d'un test AppTest qui génère la liasse de démo et vérifie l'IFU texte et le SHA-256.
+- Préparation Streamlit Cloud (`requirements.txt`, `.streamlit/config.toml`), ajout de la CI GitHub Actions et mise à jour des références de tests et de la documentation.
+- Suite unitaire complète : 137 tests réussis. Vérification ciblée après formatage : 4 tests réussis.
+Décisions prises :
+- Le classeur historique dont l'anonymisation n'était pas certifiée reste uniquement sur le poste local ; le nouveau jeu de démo est généré sans le lire.
+- La CI génère le jeu synthétique avant `python -m pytest -q tests/unit`.
+Problèmes rencontrés : Avertissements openpyxl connus sur les extensions Data Validation du modèle DGI lors de sa lecture ; aucun échec de test.
+Prochaines étapes : faire valider le diff avant commit puis connecter le dépôt à Streamlit Community Cloud.
+Références : `scripts/generate_demo_data.py`, `samples/demo_ohada_2025.xlsx`, `src/easyohada/web/app.py`, `tests/unit/test_demo_data.py`, `tests/unit/test_web_app.py`, `.github/workflows/ci.yml`, `.streamlit/config.toml`, `README.md`
+---
 Date : 2026-12-15 12:09
 Auteur : Assistant / Salim
 Contexte : Tâche 3 de HANDOFF_COPILOT — application des arbitrages au `.xlsm` final

@@ -25,9 +25,11 @@ uv.lock
 # Fichiers hors-sujet (autre projet), ne jamais proposer au commit
 btp-rental-spec.pdf
 
-# Fixtures locales confidentielles (dossiers réels, question de
-# confidentialité non tranchée) — ne jamais committer, cf. PLAN_PRODUCTION.md
-samples/*_VALIDER.xlsm
+# Les classeurs déposés dans samples/ restent locaux, sauf le jeu synthétique
+# et le modèle DGI vierge versionné explicitement ci-dessous.
+samples/**
+!samples/DGI-Etats-Financiers-BJ.xlsm
+!samples/demo_ohada_2025.xlsx
 
 # Verrous Excel (fichier ouvert dans Excel) — général, n'importe où dans
 # le dépôt, toutes extensions (.xls/.xlsx/.xlsm), pas juste ce fichier

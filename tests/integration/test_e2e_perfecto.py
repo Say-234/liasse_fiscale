@@ -1,14 +1,13 @@
 """
-Test bout-en-bout : import complet d'un export OHADA réel (Perfecto) vers
-le support DGI, en s'appuyant directement sur les fichiers réels du dépôt
-(samples/) — pas de fixture intermédiaire.
+Test bout-en-bout : import du jeu synthétique Perfecto-like vers le support
+DGI, en s'appuyant sur les fichiers de démonstration du dépôt.
 
 Nécessite Windows + Microsoft Excel installé : run_import() pilote Excel
 via COM (pywin32), sans mock. C'est volontairement un vrai test e2e, pas
 un test unitaire.
 """
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 import openpyxl
 import pytest
@@ -16,16 +15,16 @@ import pytest
 from easyOHADA import run_import
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SRC_OHADA = REPO_ROOT / "samples" / "OHADAr HF 2025.xlsx"
+SRC_OHADA = REPO_ROOT / "samples" / "demo_ohada_2025.xlsx"
 DGI_TEMPLATE = REPO_ROOT / "samples" / "DGI-Etats-Financiers-BJ.xlsm"
 
 pytestmark = pytest.mark.skipif(
     not SRC_OHADA.exists(),
-    reason="fixture réelle absente, test ignoré",
+    reason="jeu de démonstration synthétique absent, test ignoré",
 )
 
 
-def test_import_e2e_perfecto(tmp_path):
+def test_import_e2e_demo_synthetique(tmp_path):
     dgi_copie = tmp_path / "DGI-Etats-Financiers-BJ.xlsm"
     shutil.copy2(DGI_TEMPLATE, dgi_copie)
     path_out = tmp_path / "sortie.xlsm"
@@ -55,15 +54,12 @@ def test_import_e2e_perfecto(tmp_path):
         assert actif_total is not None and passif_total is not None
         assert actif_total == passif_total
 
-        # NOTE 7 : "Clients" — appariement flou (le libellé source OHADA
-        # "...propriété Groupe" diffère du libellé DGI "...propriété et
-        # Groupe", ce qui exerce le moteur fuzzy à seuil 0.72).
+        # NOTE 7 : libellé synthétique proche du libellé DGI, apparié en fuzzy.
         ws_note7 = wb["NOTE 7"]
-        assert ws_note7.cell(row=9, column=5).value == 31012624
+        assert ws_note7.cell(row=9, column=5).value == 12_000_000
 
-        # NOTE 8 : "Etat et Collectivités publiques" — appariement exact.
-        ws_note8 = wb["NOTE 8"]
-        assert ws_note8.cell(row=11, column=5).value == 18391937
+        ws_note14 = wb["NOTE 14"]
+        assert ws_note14["F22"].value == 5_000_000
     finally:
         wb.close()
         if path_out.exists():
